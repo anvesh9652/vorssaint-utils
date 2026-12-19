@@ -195,11 +195,38 @@ final class AssistLibrary: ObservableObject {
         }
     }
 
+    func chat(_ messages: [AssistMessage], using ref: AssistModelRef, web: Bool, stats: Bool,
+              update: @escaping @MainActor (ChatOutput) -> Void) async throws -> ChatOutput {
+        refresh(ref.providerID)
+        await loading[ref.providerID]?.value
+        try Task.checkCancellation()
+        guard let provider = config.resolve(ref, in: models) else {
+            throw AssistFailure("Chat model unavailable. Choose another active model.")
+        }
+        do {
+            return try await AssistClient.chat(provider, messages: messages, web: web, stats: stats, update: update)
+        } catch let error as AssistProviderError {
+            if error.denied && config.provider(ref.providerID)?.keyID == provider.keyID {
+                invalidate(ref.providerID)
+                issues[ref.providerID] = "Access denied. Check the API key."
+                checked[ref.providerID] = Date()
+            }
+            throw error
+        }
+    }
+
     var mainShortcut: String {
         UserDefaults.standard.string(forKey: DefaultsKey.assistShortcut) ?? GlobalShortcut.assistDefault.storageValue
     }
 
-    func validateShortcut(_ raw: String, tool: UUID?) throws {
+    func validateShortcut(_ raw: String, tool: UUID?, chat: Bool = false) throws {
+        if !chat && AssistChat.keyEnabled && AssistBinding.overlaps(AssistChat.shortcut, raw)
+            && !config.actions.contains(where: { $0.id == tool && $0.shortcut == raw }) {
+            throw AssistFailure("This shortcut opens Chat.")
+        }
+        if chat && AssistBinding.overlaps(mainShortcut, raw) {
+            throw AssistFailure("This shortcut opens Assist.")
+        }
         if tool != nil && AssistBinding.overlaps(mainShortcut, raw) {
             throw AssistFailure("This shortcut opens Assist.")
         }
@@ -244,13 +271,35 @@ final class AssistLibrary: ObservableObject {
     func sync() {
         suspend()
         var failed = Set<UUID>()
-        guard AppFeature.assist.isAvailable, !ShortcutCapture.isCapturing,
-              UserDefaults.standard.bool(forKey: DefaultsKey.assistShortcutEnabled) else {
+        guard AppFeature.assist.isAvailable, !ShortcutCapture.isCapturing else {
             conflicts = []
             return
         }
         var physical: [AssistBinding: AssistKeyboard.Handler] = [:]
         var physicalTools = Set<UUID>()
+        let chat = AssistChat.shared
+        chat.keyFailed = false
+        var chatPhysical = false
+        if AssistChat.keyEnabled {
+            let raw = AssistChat.shortcut
+            if (try? validateShortcut(raw, tool: nil, chat: true)) == nil {
+                chat.keyFailed = true
+            } else if let binding = AssistBinding(raw: raw) {
+                physical[binding] = { chat.toggle() }
+                chatPhysical = true
+            } else if let shortcut = GlobalShortcut(storageValue: raw) {
+                let key = QuickToolHotkey(id: 29998)
+                key.onPress = { chat.toggle() }
+                if key.sync(enabled: true, shortcut: shortcut, storageKey: AssistChat.shortcutKey) {
+                    keys.append(key)
+                } else { chat.keyFailed = true }
+            }
+        }
+        guard UserDefaults.standard.bool(forKey: DefaultsKey.assistShortcutEnabled) else {
+            if !AssistKeyboard.shared.configure(physical), chatPhysical { chat.keyFailed = true }
+            conflicts = []
+            return
+        }
         if let main = AssistBinding(raw: mainShortcut) {
             physical[main] = { AssistSession.shared.invoke() }
         }
@@ -274,6 +323,7 @@ final class AssistLibrary: ObservableObject {
         }
         let installed = AssistKeyboard.shared.configure(physical)
         if !installed { failed.formUnion(physicalTools) }
+        if chatPhysical && !installed { chat.keyFailed = true }
         if AssistBinding(raw: mainShortcut) != nil { AssistSession.shared.physicalUnavailable(!installed) }
         conflicts = failed
     }

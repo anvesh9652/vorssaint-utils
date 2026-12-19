@@ -12,6 +12,7 @@ enum AssistToolsTests {
         suite.expect(AssistPanelSize.restored(screen, within: size) == size, "Fit a smaller display")
         suite.expect(AssistPanelSize.restored(CGSize(width: 1, height: 1), within: screen) == AssistPanelSize.minimum,
                      "Maintain usable panel controls")
+        chatTests(suite)
         bindingTests(suite)
         commandTests(suite)
         var config = AssistConfiguration()
@@ -208,5 +209,30 @@ enum AssistToolsTests {
             suite.expect(old.utf8.elementsEqual(before.utf8) && new.utf8.elementsEqual(after.utf8),
                          "Both versions can be recovered exactly from the diff")
         }
+    }
+
+    private static func chatTests(_ suite: TestSuite) {
+        let now = Date()
+        suite.expect(!ChatPolicy.expired(last: now, now: now.addingTimeInterval(899), minutes: 15), "Resume chat")
+        suite.expect(ChatPolicy.expired(last: now, now: now.addingTimeInterval(900), minutes: 15), "Expire at interval")
+        suite.expect(!ChatPolicy.expired(last: now, now: now.addingTimeInterval(90000), minutes: 0), "Never expires")
+        suite.expect(ChatPolicy.sends(command: true, shift: false, commandRequired: true), "Command Return sends")
+        suite.expect(!ChatPolicy.sends(command: false, shift: true, commandRequired: false), "Shift Return adds line")
+        let preset = ChatPreset(name: "compare", template: "{{a}} + {{b}} + {{a}}")
+        suite.expect(preset.fields() == ["a", "b"], "Distinct fields in order")
+        suite.expect(preset.expand(["a":"{{b}}","b":"💡"]) == "{{b}} + 💡 + {{b}}", "No recursive substitutions")
+        suite.expect(ChatPreset.matches("/cmpr", in: [preset]) == [preset], "Fuzzy chat command")
+        suite.expect(ChatPreset.matches("hi /", in: [preset]).isEmpty, "Only leading slash opens commands")
+        let result = ChatOutput.split("<think>notes</think>\nAnswer", reasoning: "")
+        suite.expect(result.reasoning == "notes" && result.answer == "Answer", "Separate reasoning from reply")
+        suite.expect(ChatOutput.split("<thi", reasoning: "").answer.isEmpty, "Partial thinking tag")
+        let delta = try? parseSSEEvent(Data(#"data: {"choices":[{"delta":{"reasoning_content":"notes"}}]}"#.utf8))
+        suite.expect(delta?.reasoning == "notes" && delta?.content == nil, "Provider reasoning delta")
+        let usage = try? parseSSEEvent(Data(#"data: {"choices":[],"usage":{"completion_tokens":12}}"#.utf8))
+        suite.expect(usage?.tokens == 12, "Usage event after finish")
+        let rows = [["A","B"],["x|y","2"]]
+        let blocks = ChatBlock.parse("Hello\n```swift\n  hello()\n```\n| A | B |\n|---|:--:|\n|x\\|y|2|")
+        suite.expect(blocks == [.line("Hello"), .code("swift","  hello()"), .table(rows)], "Preserve code and tables")
+        suite.expect(ChatBlock.tsv(rows) == "A\tB\nx|y\t2", "Spreadsheet paste")
     }
 }

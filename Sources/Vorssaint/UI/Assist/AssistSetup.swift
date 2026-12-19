@@ -79,7 +79,7 @@ struct AssistModelEditor: View {
     }
 }
 
-private struct AssistModelPicker: View {
+struct AssistModelPicker: View {
     @ObservedObject private var library = AssistLibrary.shared
     let selection: AssistModelRef?
     let inherits: Bool

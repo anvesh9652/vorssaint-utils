@@ -55,7 +55,11 @@ final class AssistSession: ObservableObject {
                                 storageKey: DefaultsKey.assistShortcut)
         AssistLibrary.shared.sync()
         if !enabled { close() }
-        if !AppFeature.assist.isAvailable { AssistGuide.shared.dismiss() }
+        if !AppFeature.assist.isAvailable {
+            AssistGuide.shared.dismiss()
+            AssistChat.shared.hide()
+            AssistChat.shared.reset()
+        }
     }
 
     func suspend() {
@@ -303,6 +307,7 @@ private struct AssistReview: View {
                     Text(session.appName).foregroundStyle(.secondary).lineLimit(1)
                 }
                 Spacer()
+                Button("Chat") { session.close(); AssistChat.shared.show() }.disabled(session.busy)
                 Button(asking ? "Edit" : "Ask") { asking.toggle() }.disabled(session.busy)
                 Button { settings() } label: { Image(systemName: "gearshape") }
                     .buttonStyle(.plain).foregroundStyle(.secondary).help(l10n.s.menuSettings)

@@ -9,12 +9,18 @@ struct AssistSettings: View {
     @AppStorage(DefaultsKey.panelUtilityAssist) private var showInPanel = true
     @AppStorage(DefaultsKey.assistKeepIndentation) private var keep = false
     @AppStorage(DefaultsKey.assistShortcutEnabled) private var enabled = false
+    @ObservedObject private var chat = AssistChat.shared
     @State private var model = false
     @State private var editing: AssistAction?
     @State private var search = ""
 
     var body: some View {
-        if model {
+        if chat.settings {
+            VStack(spacing: 0) {
+                header("Chat") { chat.settings = false }
+                AssistChatSettings()
+            }
+        } else if model {
             VStack(spacing: 0) {
                 header("Models and providers") { model = false }
                 AssistModelEditor()
@@ -53,6 +59,15 @@ struct AssistSettings: View {
                             .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }
                 }.padding(.vertical, 5)
+                Button { chat.settings = true } label: {
+                    HStack {
+                        Label("Chat", systemImage: "bubble.left.and.text.bubble.right")
+                        Spacer()
+                        Text(AssistChat.keyEnabled ? AssistBinding.label(AssistChat.shortcut) : "Settings")
+                            .foregroundStyle(Color.accentColor)
+                        Image(systemName: "chevron.right")
+                    }.contentShape(Rectangle())
+                }.buttonStyle(.plain)
                 Button { model = true } label: {
                     HStack {
                         Label("Models", systemImage: "cpu")
@@ -143,6 +158,7 @@ struct AssistPanel: View {
             HStack {
                 Button(action: close) { Label("Assist", systemImage: "chevron.left").font(.headline) }.buttonStyle(.plain)
                 Spacer()
+                Button("Chat") { AssistChat.shared.show() }
                 Button(asking ? "Edit" : "Ask") { asking.toggle() }.disabled(work != nil)
                 Button(library.routeLabel(asking ? nil : currentTool)) {
                     SettingsRouter.shared.page = .assist

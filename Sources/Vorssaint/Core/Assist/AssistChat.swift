@@ -1,0 +1,139 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Anvesh
+
+import Foundation
+
+struct ChatPreset: Codable, Identifiable, Equatable {
+    var id = UUID()
+    var name: String
+    var template: String
+
+    static let examples = [
+        Self(name: "compare", template: "Compare {{first}} and {{second}} in a table. Include trade-offs."),
+        Self(name: "teach", template: "Teach me {{topic}} with a concrete example and a short exercise."),
+        Self(name: "plan", template: "Today is {{date}}. Help me plan {{goal}} by {{deadline}}.")
+    ]
+
+    static func matches(_ draft: String, in presets: [Self]) -> [Self] {
+        guard draft.first == "/", !draft.contains("\n") else { return [] }
+        let ranked = AssistCommand(text: draft).matches(presets.map { AssistAction(id: $0.id, name: $0.name) })
+        return ranked.compactMap { action in presets.first { $0.id == action.id } }
+    }
+
+    private var slots: [Range<String.Index>] {
+        template.ranges(of: #/\{\{[^{}\n]+\}\}/#)
+    }
+
+    func fields() -> [String] {
+        var names = [String]()
+        for range in slots {
+            let key = String(template[range].dropFirst(2).dropLast(2))
+            if !names.contains(key) { names.append(key) }
+        }
+        return names
+    }
+
+    func expand(_ values: [String: String]) -> String {
+        var result = ""
+        var start = template.startIndex
+        for range in slots {
+            let key = String(template[range].dropFirst(2).dropLast(2))
+            result += template[start..<range.lowerBound] + (values[key] ?? String(template[range]))
+            start = range.upperBound
+        }
+        return result + template[start...]
+    }
+}
+
+enum ChatPolicy {
+    static func expired(last: Date?, now: Date, minutes: Int) -> Bool {
+        guard let last, minutes > 0 else { return false }
+        return now.timeIntervalSince(last) >= Double(minutes) * 60
+    }
+
+    static func sends(command: Bool, shift: Bool, commandRequired: Bool) -> Bool {
+        !shift && command == commandRequired
+    }
+}
+
+struct ChatOutput: Equatable {
+    var answer = ""
+    var reasoning = ""
+    var searchVerified: Bool?
+    var tokens: Int?
+    var seconds: Double = 0
+    var rate: String {
+        let count = tokens ?? max(1, (answer + reasoning).utf8.count / 4)
+        return (tokens == nil ? "≈" : "") + String(format: "%.1f tok/s", Double(count) / max(0.01, seconds))
+    }
+
+    static func split(_ raw: String, reasoning: String) -> Self {
+        var output = Self(answer: raw, reasoning: reasoning)
+        let start = raw.drop(while: \.isWhitespace)
+        for tag in ["think", "thinking"] {
+            let open = "<\(tag)>"
+            if open.hasPrefix(start) { output.answer = ""; return output }
+            guard start.hasPrefix(open) else { continue }
+            let parts = start.dropFirst(open.count).components(separatedBy: "</\(tag)>")
+            output.reasoning += parts[0]
+            output.answer = parts.dropFirst().joined(separator: "</\(tag)>").trimmingCharacters(in: .newlines)
+            break
+        }
+        return output
+    }
+}
+
+enum ChatBlock: Equatable {
+    case line(String)
+    case code(String, String)
+    case table([[String]])
+
+    static func parse(_ text: String) -> [Self] {
+        var blocks = [Self]()
+        let lines = text.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
+        func cells(_ line: String) -> [String] {
+            var row = line.trimmingCharacters(in: .whitespaces)
+            if row.first == "|" { row.removeFirst() }
+            if row.last == "|" && !row.hasSuffix("\\|") { row.removeLast() }
+            var values = [""]
+            for c in row {
+                if c == "|" {
+                    if values[values.count - 1].last == "\\" { values[values.count - 1].removeLast() }
+                    else { values.append(""); continue }
+                }
+                values[values.count - 1].append(c)
+            }
+            return values.map { $0.trimmingCharacters(in: .whitespaces) }
+        }
+        var i = 0
+        while i < lines.count {
+            let line = lines[i].trimmingCharacters(in: .whitespaces)
+            i += 1
+            if line.hasPrefix("~~~") || line.hasPrefix("```") {
+                let fence = String(line.prefix(while: { $0 == line.first }))
+                let start = i
+                while i < lines.count && lines[i].trimmingCharacters(in: .whitespaces) != fence { i += 1 }
+                blocks.append(.code(String(line.dropFirst(fence.count)), lines[start..<i].joined(separator: "\n")))
+                i += 1
+            } else if line.contains("|"), i < lines.count, lines[i].contains("|"),
+                      cells(lines[i]).count == cells(line).count,
+                      cells(lines[i]).allSatisfy({ cell in
+                          let dashes = cell.trimmingCharacters(in: CharacterSet(charactersIn: ":"))
+                          return !dashes.isEmpty && dashes.allSatisfy { $0 == "-" }
+                      }) {
+                var rows = [cells(line)]
+                i += 1
+                while i < lines.count, lines[i].contains("|"), !lines[i].hasPrefix("```") {
+                    rows.append(cells(lines[i]))
+                    i += 1
+                }
+                blocks.append(.table(rows))
+            } else if !line.isEmpty { blocks.append(.line(line)) }
+        }
+        return blocks
+    }
+
+    static func tsv(_ rows: [[String]]) -> String {
+        rows.map { $0.map { $0.replacingOccurrences(of: "\t", with: " ") }.joined(separator: "\t") }.joined(separator: "\n")
+    }
+}

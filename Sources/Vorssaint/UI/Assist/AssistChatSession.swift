@@ -1,0 +1,169 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Anvesh
+
+import SwiftUI
+
+private final class ChatWindow: NSPanel {
+    override var canBecomeKey: Bool { true }
+    override func cancelOperation(_ sender: Any?) { AssistChat.shared.hide() }
+    override func performClose(_ sender: Any?) { AssistChat.shared.hide() }
+}
+
+@MainActor
+final class AssistChat: ObservableObject {
+    static let shared = AssistChat()
+    static let standardKey = "control+option+command:16"
+    static let shortcutKey = "assist.chat.shortcut"
+    static var shortcut: String { UserDefaults.standard.string(forKey: shortcutKey) ?? standardKey }
+    static var keyEnabled: Bool { UserDefaults.standard.object(forKey: "assist.chat.enabled") as? Bool ?? true }
+
+    struct Exchange: Identifiable {
+        let id = UUID()
+        let prompt: String
+        let model: String
+        var output = ChatOutput()
+        var messages: [AssistMessage] {
+            [AssistMessage(role: "user", content: prompt), AssistMessage(role: "assistant", content: output.answer)]
+        }
+    }
+
+    @Published var settings = false
+    @Published var keyFailed = false
+    @Published var draft = ""
+    @Published var error = ""
+    @Published var turns: [Exchange] = []
+    @Published var pending: Exchange?
+    @Published var web = false
+    @Published var focus = UUID()
+    @Published var model: AssistModelRef? {
+        didSet { UserDefaults.standard.set(try? JSONEncoder().encode(model), forKey: "assist.chat.model") }
+    }
+    @Published var presets: [ChatPreset] {
+        didSet { UserDefaults.standard.set(try? JSONEncoder().encode(presets), forKey: "assist.chat.presets") }
+    }
+    private var task: Task<Void, Never>?
+    private var last: Date?
+    private var panel: ChatWindow?
+    private var expanded = false
+
+    private init() {
+        let defaults = UserDefaults.standard
+        model = defaults.data(forKey: "assist.chat.model").flatMap { try? JSONDecoder().decode(AssistModelRef.self, from: $0) }
+        presets = defaults.data(forKey: "assist.chat.presets").flatMap { try? JSONDecoder().decode([ChatPreset].self, from: $0) }
+            ?? ChatPreset.examples
+    }
+
+    func toggle() {
+        if panel?.isKeyWindow == true { hide() } else { show() }
+    }
+
+    func show() {
+        guard AppFeature.assist.isAvailable, let frame = (NSScreen.withMouse ?? NSScreen.main)?.visibleFrame else { return }
+        let minutes = UserDefaults.standard.object(forKey: "assist.chat.minutes") as? Int ?? 30
+        if ChatPolicy.expired(last: last, now: Date(), minutes: minutes) { reset() }
+        AssistLibrary.shared.discover()
+        let window = ChatWindow(contentRect: .zero, styleMask: [.nonactivatingPanel, .borderless, .resizable],
+                                backing: .buffered, defer: false)
+        window.title = "Assist Chat"
+        window.isReleasedWhenClosed = false
+        window.isMovableByWindowBackground = true
+        window.backgroundColor = .clear
+        window.isOpaque = false
+        window.hasShadow = true
+        window.level = .floating
+        window.hidesOnDeactivate = false
+        window.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
+        let host = NSHostingView(rootView: AssistChatView(chat: self))
+        host.sizingOptions = []
+        window.contentView = host
+        panel?.orderOut(nil)
+        panel = window
+        expanded = !turns.isEmpty || pending != nil || draft.hasPrefix("/") || !error.isEmpty || draft.count > 70 || draft.contains("\n")
+        let width = min(frame.width, 680)
+        let height = min(frame.height, expanded ? 490 : 104)
+        window.contentMinSize = NSSize(width: min(width, 490), height: expanded ? 265 : 104)
+        window.setFrame(NSRect(x: frame.midX - width / 2, y: frame.midY + min(240, frame.height * 0.32) - height,
+                               width: width, height: height), display: false)
+        window.setFrame(window.constrainFrameRect(window.frame, to: window.screen), display: false)
+        window.makeKeyAndOrderFront(nil)
+        focus = UUID()
+    }
+
+    func expand() {
+        guard !expanded, let panel, let screen = panel.screen else { return }
+        expanded = true
+        var rect = panel.frame
+        rect.size.height = min(screen.visibleFrame.height, max(490, rect.height))
+        rect.origin.y = max(screen.visibleFrame.minY, panel.frame.maxY - rect.height)
+        panel.contentMinSize.height = 265
+        panel.setFrame(rect, display: true)
+    }
+
+    func hide() {
+        panel?.orderOut(nil)
+        panel = nil
+    }
+
+    func reset() {
+        task?.cancel()
+        task = nil
+        turns = []
+        pending = nil
+        draft = ""
+        last = nil
+        if let panel, expanded {
+            let frame = panel.frame
+            panel.contentMinSize = NSSize(width: 490, height: 104)
+            panel.setFrame(NSRect(x: frame.minX, y: frame.maxY - 104, width: frame.width, height: 104), display: true)
+            expanded = false
+        }
+        web = false
+        error = ""
+        focus = UUID()
+    }
+
+    func stop() {
+        task?.cancel()
+        task = nil
+        if let pending { draft = pending.prompt }
+        pending = nil
+        focus = UUID()
+    }
+
+    func send() {
+        let prompt = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !prompt.isEmpty, pending == nil else { return }
+        expand()
+        let library = AssistLibrary.shared
+        guard let ref = model ?? library.config.defaultModel else { error = "Choose a Chat model below."; return }
+        let messages = turns.flatMap(\.messages) + [AssistMessage(role: "user", content: prompt)]
+        let search = web
+        let stats = UserDefaults.standard.bool(forKey: "assist.chat.stats")
+        let exchange = Exchange(prompt: prompt, model: library.config.label(ref))
+        pending = exchange
+        last = Date()
+        draft = ""
+        error = ""
+        task = Task {
+            do {
+                let result = try await library.chat(messages, using: ref, web: search, stats: stats) { output in
+                    guard !Task.isCancelled, self.pending?.id == exchange.id else { return }
+                    self.pending?.output = output
+                }
+                try Task.checkCancellation()
+                var completed = exchange
+                completed.output = result
+                turns.append(completed)
+                last = Date()
+                web = false
+            } catch let failure {
+                guard !Task.isCancelled else { return }
+                draft = prompt
+                error = failure.localizedDescription + (search ? " Web requires a search-capable provider." : "")
+            }
+            pending = nil
+            task = nil
+            focus = UUID()
+        }
+    }
+}

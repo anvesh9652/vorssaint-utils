@@ -1,0 +1,114 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Anvesh
+
+import SwiftUI
+
+struct ChatCopy: View {
+    let value: String
+    let title: String
+    @State private var copied = false
+
+    static func copy(_ text: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+    }
+
+    var body: some View {
+        Button {
+            Self.copy(value)
+            copied = true
+        } label: {
+            Image(systemName: copied ? "checkmark" : "doc.on.doc").frame(width: 22, height: 20)
+        }.buttonStyle(.plain).help(title).accessibilityLabel(title)
+            .task(id: copied) {
+                guard copied else { return }
+                try? await Task.sleep(for: .seconds(1.3))
+                copied = false
+            }
+    }
+}
+
+struct ChatReply: View {
+    let turn: AssistChat.Exchange
+    var streaming = false
+    @AppStorage("assist.chat.stats") private var stats = false
+    @AppStorage("assist.chat.reasoning") private var reasoning = true
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(verbatim: turn.prompt).foregroundStyle(.secondary).textSelection(.enabled)
+            if reasoning && !turn.output.reasoning.isEmpty {
+                DisclosureGroup(streaming && turn.output.answer.isEmpty ? "Thinking…" : "Reasoning") {
+                    Text(verbatim: turn.output.reasoning).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                }.font(.callout).foregroundStyle(.secondary)
+            }
+            if streaming && turn.output.answer.isEmpty {
+                ProgressView().controlSize(.small)
+            } else {
+                ForEach(Array(ChatBlock.parse(turn.output.answer).enumerated()), id: \.offset) { _, block in
+                    render(block)
+                }
+                if turn.output.searchVerified == false {
+                    Text("No web citations returned. Search could not be verified.").font(.caption).foregroundStyle(.orange)
+                }
+                HStack {
+                    Text(turn.model).lineLimit(1)
+                    if stats && !streaming { Text(turn.output.rate).monospacedDigit() }
+                    Spacer()
+                    ChatCopy(value: turn.output.answer, title: "Copy full response")
+                }.font(.caption).foregroundStyle(.secondary)
+            }
+        }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func inline(_ value: String) -> Text {
+        let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+        return Text((try? AttributedString(markdown: value, options: options)) ?? AttributedString(value))
+    }
+
+    @ViewBuilder private func render(_ block: ChatBlock) -> some View {
+        switch block {
+        case .line(let value):
+            let heading = value.prefix(while: { $0 == "#" })
+            if !heading.isEmpty && value.dropFirst(heading.count).first == " " {
+                inline(String(value.dropFirst(heading.count + 1))).font(heading.count == 1 ? .title3.bold() : .headline)
+                    .textSelection(.enabled)
+            } else if value.hasPrefix("- ") || value.hasPrefix("* ") {
+                HStack(alignment: .firstTextBaseline) { Text("•"); inline(String(value.dropFirst(2))).textSelection(.enabled) }
+            } else {
+                inline(value).textSelection(.enabled).lineSpacing(3)
+            }
+        case let .code(language, code):
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text(language.isEmpty ? "Code" : language).lineLimit(1)
+                    Spacer()
+                    ChatCopy(value: code, title: "Copy code")
+                }.font(.caption).foregroundStyle(.secondary)
+                ScrollView(.horizontal) {
+                    Text(verbatim: code).font(.system(.callout, design: .monospaced)).textSelection(.enabled).fixedSize()
+                }
+            }.padding(10).background(Color.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 9))
+        case .table(let rows):
+            VStack(spacing: 4) {
+                HStack {
+                    Text("Table")
+                    Spacer()
+                    ChatCopy(value: ChatBlock.tsv(rows), title: "Copy table for a spreadsheet")
+                }.font(.caption).foregroundStyle(.secondary)
+                ScrollView(.horizontal) {
+                    Grid(alignment: .leading, horizontalSpacing: 0, verticalSpacing: 1) {
+                        ForEach(rows.indices, id: \.self) { i in
+                            GridRow {
+                                ForEach(rows[i].indices, id: \.self) { j in
+                                    inline(rows[i][j]).fontWeight(i == 0 ? .semibold : .regular)
+                                        .textSelection(.enabled).padding(7).frame(maxWidth: 300, alignment: .leading)
+                                }
+                            }.background(Color.primary.opacity(i == 0 ? 0.10 : 0.04))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

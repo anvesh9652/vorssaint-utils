@@ -382,6 +382,8 @@ private struct CompletionRequest: Encodable {
     let model: String
     let messages: [ProviderMessage]
     let stream: Bool
+    var web_search_options: [String: String]? = nil
+    var stream_options: [String: Bool]? = nil
 }
 
 private struct ModelsResponse: Decodable {
@@ -400,7 +402,11 @@ private struct ChatCompletionResponse: Decodable {
 
 private struct ChatCompletionChunk: Decodable {
     struct Choice: Decodable {
-        struct Delta: Decodable { let content: String? }
+        struct Delta: Decodable {
+            let content: String?
+            let reasoning_content: String?
+            let reasoning: String?
+        }
         let index: Int?
         let delta: Delta?
         let finish_reason: String?
@@ -475,6 +481,8 @@ struct AssistSSEUpdate: Equatable {
     var content: String?
     var done = false
     var finished = false
+    var reasoning: String?
+    var tokens: Int?
 }
 
 struct AssistStreamProgress {
@@ -534,11 +542,89 @@ func parseSSEEvent(_ event: Data) throws -> AssistSSEUpdate {
         try checkAssistFinish(choice?.finish_reason)
         return AssistSSEUpdate(
             content: choice?.delta?.content,
-            finished: choice?.finish_reason != nil
+            finished: choice?.finish_reason != nil,
+            reasoning: choice?.delta?.reasoning_content ?? choice?.delta?.reasoning,
+            tokens: (object["usage"] as? [String: Any])?["completion_tokens"] as? Int
         )
     } catch let error as AssistProviderError {
         throw error
     } catch {
         throw AssistProviderError.invalidResponse
+    }
+}
+
+extension AssistClient {
+    /// Plain conversational turns only. Keep reasoning and performance metadata off the wire on follow-ups.
+    static func chat(_ provider: AssistProvider, messages: [AssistMessage], web: Bool, stats: Bool,
+                     update: @escaping @MainActor (ChatOutput) -> Void) async throws -> ChatOutput {
+        try validate(provider)
+        try Task.checkCancellation()
+        let body = CompletionRequest(model: provider.model, messages: messages.map(\.providerMessage), stream: !web,
+                                     web_search_options: web ? [:] : nil,
+                                     stream_options: stats && !web ? ["include_usage": true] : nil)
+        let request = try makeRequest(provider, path: "chat/completions", method: "POST", stream: !web, body: body)
+        let started = ProcessInfo.processInfo.systemUptime
+        let (bytes, response) = try await session.bytes(for: request)
+        try checkResponse(response)
+        if isJSONResponse(response) || web {
+            var data = Data()
+            for try await byte in bytes { data.append(byte) }
+            try Task.checkCancellation()
+            let object = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+            let message = (object?["choices"] as? [[String: Any]])?.first?["message"] as? [String: Any]
+            let thinking = message?["reasoning_content"] as? String ?? message?["reasoning"] as? String ?? ""
+            var result = ChatOutput.split(try decodeCompletion(data), reasoning: thinking)
+            if web {
+                let annotations = message?["annotations"] as? [[String: Any]] ?? []
+                let sources = annotations.compactMap { annotation -> String? in
+                    guard let citation = annotation["url_citation"] as? [String: Any],
+                          let link = citation["url"] as? String,
+                          let url = URL(string: link), ["https", "http"].contains(url.scheme),
+                          let host = url.host else { return nil }
+                    return "[\(host)](\(url.absoluteString.replacingOccurrences(of: ")", with: "%29")))"
+                }
+                result.searchVerified = !sources.isEmpty
+                if !sources.isEmpty { result.answer += "\n\n**Sources**  " + sources.joined(separator: " · ") }
+            }
+            result.tokens = (object?["usage"] as? [String: Any])?["completion_tokens"] as? Int
+            result.seconds = ProcessInfo.processInfo.systemUptime - started
+            guard !result.answer.isEmpty else { throw AssistProviderError.emptyResponse }
+            return result
+        }
+        var parser = AssistSSEParser()
+        var raw = "", thinking = ""
+        var tokens: Int?
+        var done = false, finished = false
+        var last: TimeInterval = 0
+        func consume(_ data: Data) throws {
+            let delta = try parseSSEEvent(data)
+            raw += delta.content ?? ""
+            thinking += delta.reasoning ?? ""
+            tokens = delta.tokens ?? tokens
+            finished = finished || delta.finished
+            done = done || delta.done
+        }
+        for try await byte in bytes {
+            let events = parser.append(byte)
+            if events.isEmpty { continue }
+            try Task.checkCancellation()
+            for event in events { try consume(event) }
+            if done { break }
+            let now = ProcessInfo.processInfo.systemUptime
+            if now - last > 0.065 {
+                last = now
+                await update(ChatOutput.split(raw, reasoning: thinking))
+            }
+        }
+        for event in parser.finish() { try consume(event) }
+        try Task.checkCancellation()
+        guard finished || done else { throw AssistProviderError.streamInterrupted }
+        var result = ChatOutput.split(raw, reasoning: thinking)
+        guard !result.answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw AssistProviderError.emptyResponse
+        }
+        result.seconds = ProcessInfo.processInfo.systemUptime - started
+        result.tokens = tokens
+        return result
     }
 }
