@@ -71,7 +71,7 @@ private struct AssistEditor: View {
     var body: some View {
         let strings = AssistStrings(l10n.language)
         let output = AssistSpacing.clean(input, keepIndentation: keepIndentation)
-        VStack(alignment: .leading, spacing: compact ? 9 : 13) {
+        VStack(alignment: .leading, spacing: compact ? 9 : 10) {
             HStack {
                 Label(strings.input, systemImage: "text.cursor").foregroundStyle(.secondary)
                 Spacer()
@@ -89,7 +89,7 @@ private struct AssistEditor: View {
                 .autocorrectionDisabled()
                 .scrollContentBackground(.hidden)
                 .padding(6)
-                .frame(height: compact ? 88 : 104)
+                .frame(height: compact ? 88 : 86)
                 .background(.background, in: RoundedRectangle(cornerRadius: 8))
                 .overlay(RoundedRectangle(cornerRadius: 8)
                     .stroke(focused ? Color.accentColor : Color.secondary.opacity(0.3),
@@ -98,16 +98,8 @@ private struct AssistEditor: View {
             Toggle(strings.indent, isOn: $keepIndentation).toggleStyle(.switch)
                 .controlSize(.small)
             Divider()
-            Label(strings.preview, systemImage: "eye").foregroundStyle(.secondary)
-            ScrollView {
-                Text(verbatim: output.isEmpty ? "—" : output)
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(10)
-            }
-            .frame(height: compact ? 76 : 92)
-            .background(Color.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
             HStack {
+                Label(strings.preview, systemImage: "eye").foregroundStyle(.secondary)
                 if copied == false { Text(strings.failed).foregroundStyle(.red) }
                 Spacer()
                 Button { copy(output) } label: {
@@ -117,6 +109,14 @@ private struct AssistEditor: View {
                 .buttonStyle(.borderedProminent)
                 .disabled(copying || output.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
+            ScrollView {
+                Text(verbatim: output.isEmpty ? "—" : output)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(10)
+            }
+            .frame(height: compact ? 76 : 78)
+            .background(Color.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
         }
         .onChange(of: input) { copied = nil }
         .onChange(of: keepIndentation) { copied = nil }
