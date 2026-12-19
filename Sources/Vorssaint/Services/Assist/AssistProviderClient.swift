@@ -114,7 +114,37 @@ enum AssistClient {
         }
         try Task.checkCancellation()
         let messages = transformationMessages(instruction: instruction, input: input)
-        return try await complete(provider, messages: messages, onUpdate: onUpdate)
+        let output = try await complete(provider, messages: messages, onUpdate: onUpdate)
+        let cleaned = cleanOutput(output, source: input)
+        guard !cleaned.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw AssistProviderError.emptyResponse
+        }
+        return cleaned
+    }
+
+    static func cleanOutput(_ output: String, source: String) -> String {
+        // Remove only known transport artifacts at the boundaries. Keep user
+        // markup and literal tags inside the edited content intact.
+        var text = output
+        let wrappers = ["source_text", "selected_text", "source", "output", "response"]
+        let ends = ["<|im_end|>", "<|endoftext|>", "<|eot_id|>", "<|end|>", "</s>"]
+        for _ in 0..<6 {
+            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let end = ends.first(where: { trimmed.hasSuffix($0) && !source.contains($0) }) {
+                text = String(trimmed.dropLast(end.count))
+                continue
+            }
+            guard let name = wrappers.first(where: {
+                (trimmed.hasSuffix("</\($0)>") || trimmed.hasPrefix("<\($0)>")) &&
+                    !source.contains("<\($0)>") && !source.contains("</\($0)>")
+            }) else { break }
+            let open = "<\(name)>", close = "</\(name)>"
+            text = trimmed
+            if text.hasPrefix(open) { text.removeFirst(open.count) }
+            if text.hasSuffix(close) { text.removeLast(close.count) }
+            text = text.trimmingCharacters(in: .newlines)
+        }
+        return text
     }
 
     static func hasKey(_ id: UUID) -> Bool {
@@ -146,7 +176,7 @@ enum AssistClient {
         }
         return [
             AssistMessage(role: "system", content: transformSystem + "\n\nTask:\n" + instruction),
-            AssistMessage(role: "user", content: "<source_text>\n\(input)\n</source_text>")
+            AssistMessage(role: "user", content: input)
         ]
     }
 

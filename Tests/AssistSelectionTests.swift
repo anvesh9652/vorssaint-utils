@@ -12,6 +12,14 @@ func runAssistSelectionTests(_ suite: TestSuite) {
                  "Recognize rebranded Chromium frameworks")
     suite.expect(!AssistSelectionRules.chromiumFramework("Sparkle.framework", hasSwiftShader: { false }),
                  "Avoid Chromium retries for native apps")
+    let paragraphs = "Alpha beta\nGamma"
+    let indexed = "Alpha betaGamma"
+    suite.expect(AssistSelectionRules.indexedText(paragraphs) { $0 == 15 ? indexed : nil } == indexed,
+                 "Chromium paragraph separators can be absent from the indexed text")
+    suite.expect(AssistSelectionRules.indexedText(paragraphs) { _ in nil } == paragraphs,
+                 "No guessed range when range queries fail")
+    suite.expect(AssistSelectionRules.indexedText(paragraphs) { $0 == 15 ? "Other betaGamma" : nil } == paragraphs,
+                 "Refuse a different indexed draft")
     let gate = AssistAccessGate()
     let originalGrant = gate.ticket
     gate.beginReset()

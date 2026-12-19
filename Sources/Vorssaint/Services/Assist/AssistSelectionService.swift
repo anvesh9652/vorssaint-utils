@@ -95,8 +95,10 @@ final class AssistSelectionService {
         }
         try clipboard.save(check: ax.check)
 
-        guard let prepared = AssistSelectionRules.replacementRange(original: original, value: current.value,
+        guard var prepared = AssistSelectionRules.replacementRange(original: original, value: current.value,
                 input: capture.text, wholeField: capture.wholeField) else { throw AssistSelectionError.changed }
+        let expected = capture.wholeField ? ax.indexedText(capture.text, field: focus.element) : capture.text
+        if capture.wholeField { prepared.length = expected.utf16.count }
         var restoreCaret = false
         defer {
             if restoreCaret {
@@ -120,7 +122,7 @@ final class AssistSelectionService {
             }
             try verify(ax, focus: focus, range: prepared)
         }
-        let selectionWasReadThroughAX = try verifySelectedText(capture.text, range: prepared,
+        let selectionWasReadThroughAX = try verifySelectedText(expected, range: prepared,
             ax: ax, focus: focus, work: work, clipboard: clipboard)
         try verify(ax, focus: focus, range: prepared)
         try work.beginMutation()

@@ -65,7 +65,10 @@ struct AssistSelectionAccessibility {
     private func needsEditor(_ field: AXUIElement?, browser: Bool) -> Bool {
         guard let field else { return true }
         // Chromium can initially report a placeholder instead of the editor.
-        guard browser, range(field) == nil else { return false }
+        guard browser else { return false }
+        if let span = range(field), span.length > 0 || (value(field, originalCaret: span)?.isEmpty == false) {
+            return false
+        }
         return selectedText(field, range: nil, value: nil)?.isEmpty != false
     }
 
@@ -75,12 +78,13 @@ struct AssistSelectionAccessibility {
         var raw = focusedElement()
         try checkProtected(raw)
         var field = control(from: raw)
-        let browser = (field.map { range($0) == nil } ?? true) && Self.usesChromium(app)
+        let browser = (field.map { range($0) == nil || value($0)?.isEmpty != false } ?? true) && Self.usesChromium(app)
         if needsEditor(field, browser: browser) {
             _ = set(application, "AXManualAccessibility", kCFBooleanTrue)
             if browser { _ = set(application, "AXEnhancedUserInterface", kCFBooleanTrue) }
             let start = ProcessInfo.processInfo.systemUptime
-            let retryUntil = min(deadline, start + (browser ? 2.55 : 0.22))
+            let pendingTree = field.flatMap { range($0) } == nil
+            let retryUntil = min(deadline, start + (browser && pendingTree ? 2.55 : 0.22))
             while needsEditor(field, browser: browser), ProcessInfo.processInfo.systemUptime < retryUntil {
                 try requireFrontmost()
                 Thread.sleep(forTimeInterval: ProcessInfo.processInfo.systemUptime - start < 0.2 ? 0.015 : 0.075)
@@ -165,8 +169,8 @@ struct AssistSelectionAccessibility {
                 || isSettable(field, kAXSelectedTextAttribute)),
             rangeSettable: reportedEditable == nil && isSettable(field, kAXSelectedTextRangeAttribute),
             editableAncestor: sameElement(Self.asElement(attributes["AXEditableAncestor"]), field))
-        let value = attributes[kAXValueAttribute] as? String
-            ?? (editable ? textForCaret(field, range: range) : nil)
+        let value = fieldText(attributes[kAXValueAttribute] as? String, field: field,
+                              caret: editable ? range : nil)
         let selection = selection(on: field, range: range, value: value,
                                   direct: attributes[kAXSelectedTextAttribute] as? String)
         try check()
@@ -197,9 +201,21 @@ struct AssistSelectionAccessibility {
         return text
     }
 
+    private func fieldText(_ value: String?, field: AXUIElement, caret: NSRange?) -> String? {
+        if let value, !value.isEmpty { return value }
+        return textForCaret(field, range: caret) ?? value
+    }
+
     func value(_ field: AXUIElement, originalCaret: NSRange? = nil) -> String? {
-        attribute(field, kAXValueAttribute) as? String
-            ?? textForCaret(field, range: originalCaret)
+        fieldText(attribute(field, kAXValueAttribute) as? String, field: field, caret: originalCaret)
+    }
+
+    func indexedText(_ visible: String, field: AXUIElement) -> String {
+        AssistSelectionRules.indexedText(visible) { length in
+            var span = CFRange(location: 0, length: length)
+            guard let parameter = AXValueCreate(.cfRange, &span) else { return nil }
+            return parameterized(field, kAXStringForRangeParameterizedAttribute, parameter) as? String
+        }
     }
 
     func selectedText(_ field: AXUIElement, range: NSRange?, value: String?) -> String? {
@@ -274,6 +290,20 @@ struct AssistSelectionAccessibility {
            isSettable(editor, kAXSelectedTextRangeAttribute) { return editor }
         if (state[kAXIsEditableAttribute] as? Bool ?? state["AXEditable"] as? Bool) == true,
            isSettable(raw, kAXSelectedTextRangeAttribute) { return raw }
+        // A browser may put focus on a text leaf or a formatting run.
+        // Climb only within this process and stop at the web document.
+        if let role = state[kAXRoleAttribute] as? String,
+           ["AXStaticText", "AXGroup", "AXLink", "AXParagraph"].contains(role) {
+            var node = raw
+            for _ in 0..<8 {
+                guard let parent = element(node, kAXParentAttribute),
+                      let parentRole = attribute(parent, kAXRoleAttribute) as? String,
+                      !["AXWebArea", kAXWindowRole, kAXApplicationRole].contains(parentRole) else { break }
+                if [kAXTextAreaRole, kAXTextFieldRole, kAXComboBoxRole].contains(parentRole),
+                   isSettable(parent, kAXSelectedTextRangeAttribute) { return parent }
+                node = parent
+            }
+        }
         guard let role = state[kAXRoleAttribute] as? String,
               !["AXGroup", "AXWebArea", kAXWindowRole, kAXApplicationRole].contains(role) else { return nil }
         return raw

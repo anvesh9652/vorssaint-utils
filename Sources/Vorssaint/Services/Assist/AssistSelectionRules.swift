@@ -79,6 +79,25 @@ enum AssistSelectionRules {
         return .field(value)
     }
 
+    // Chromium can expose paragraph breaks in AXValue but omit them from
+    // AXStringForRange. Accept only a proven full span, never a guessed prefix.
+    static func indexedText(_ visible: String, read: (Int) -> String?) -> String {
+        guard visible.contains("\n"), visible.utf16.count <= 1_000_000 else { return visible }
+        let length = visible.utf16.count
+        if read(length) != nil { return visible }
+        let flat = visible.replacingOccurrences(of: "\n", with: "")
+        guard !flat.isEmpty else { return visible }
+        var low = flat.utf16.count, high = length - 1
+        while low < high {
+            let middle = (low + high + 1) / 2
+            if read(middle) == nil { high = middle - 1 } else { low = middle }
+        }
+        guard let span = read(low), span.utf16.count == low,
+              sameText(span.replacingOccurrences(of: "\n", with: ""), flat),
+              read(low + 1) == nil else { return visible }
+        return span
+    }
+
     static func replacementRange(original: NSRange, value: String?, input: String,
                                  wholeField: Bool) -> NSRange? {
         if wholeField {
