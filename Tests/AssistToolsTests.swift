@@ -35,7 +35,35 @@ enum AssistToolsTests {
         let file = folder.appendingPathComponent("tools.json")
         defer { try? FileManager.default.removeItem(at: folder) }
         do {
-            config.provider = AssistProvider(name: "Test", baseURL: "http://localhost:1234/v1", model: "demo")
+            let first = AssistProvider(name: "Test", baseURL: "http://localhost:1234/v1", model: "demo")
+            let legacy = try JSONEncoder().encode(["provider": first])
+            var object = try JSONSerialization.jsonObject(with: legacy) as! [String: Any]
+            object["actions"] = []
+            let migrated = try JSONDecoder().decode(AssistConfiguration.self, from: JSONSerialization.data(withJSONObject: object))
+            let fallback = AssistModelRef(providerID: first.id, model: "demo")
+            suite.expect(migrated.defaultModel == fallback && migrated.providers.first?.keyID == first.id,
+                         "Legacy migration keeps the default and Keychain identity")
+            let second = AssistProvider(name: "Work", baseURL: "https://example.com/v1")
+            config.providers = [first, second]
+            config.defaultModel = fallback
+            var tool = a
+            let override = AssistModelRef(providerID: second.id, model: "demo")
+            let lists = [first.id: ["demo"], second.id: ["demo", "other"]]
+            suite.expect(config.route(for: tool, in: lists)?.id == first.id, "Unassigned tools inherit default")
+            tool.modelOverride = override
+            try config.upsert(tool)
+            suite.expect(config.route(for: tool, in: lists)?.id == second.id, "Provider disambiguates identical IDs")
+            suite.expect(config.choices(in: lists, search: "woRK de") == [override], "Search provider and model together")
+            suite.expect(config.route(for: tool, in: [first.id: ["demo"], second.id: ["other"]])?.id == first.id,
+                         "Removed model falls back")
+            suite.expect(config.route(for: tool, in: [first.id: ["demo"]])?.id == first.id, "Failed discovery falls back")
+            config.disabledProviders.insert(second.id)
+            suite.expect(config.choices(in: lists) == [fallback], "Disabled providers stay hidden even with cached models")
+            suite.expect(config.route(for: tool, in: lists)?.id == first.id, "Inactive override falls back")
+            suite.expect(config.route(for: tool, in: [second.id: ["demo"]]) == nil, "No implicit alternative to default")
+            suite.expect(config.route(for: AssistAction(kind: .spacing), in: lists) == nil, "Local tools stay local")
+            suite.expect(AssistProviderError.httpStatus(401).denied && AssistProviderError.httpStatus(403).denied &&
+                         !AssistProviderError.httpStatus(500).denied, "Only access failures invalidate credentials")
             try AssistDisk.save(config, to: file)
             let loaded = try AssistDisk.load(file)
             suite.expect(config == loaded, "Tool settings survive relaunch")

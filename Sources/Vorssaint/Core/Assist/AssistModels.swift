@@ -8,6 +8,13 @@ struct AssistProvider: Codable, Identifiable, Equatable {
     var name = ""
     var baseURL = ""
     var model = ""
+    var credentialID: UUID?
+    var keyID: UUID { credentialID ?? id }
+}
+
+struct AssistModelRef: Codable, Hashable {
+    let providerID: UUID
+    let model: String
 }
 
 struct AssistMessage: Codable, Identifiable, Equatable {
@@ -37,6 +44,7 @@ struct AssistAction: Codable, Identifiable, Equatable {
     var shortcut: String?
     var selectionOnly = false
     var target = "json"
+    var modelOverride: AssistModelRef?
 }
 
 enum AssistDefaults {
@@ -78,7 +86,42 @@ enum AssistDefaults {
 }
 
 struct AssistConfiguration: Codable, Equatable {
-    var provider: AssistProvider?
+    var providers: [AssistProvider] = []
+    var disabledProviders: Set<UUID> = []
+    var defaultModel: AssistModelRef?
+
+    func provider(_ id: UUID) -> AssistProvider? { providers.first { $0.id == id } }
+
+    func label(_ ref: AssistModelRef?) -> String {
+        guard let ref else { return "Choose a model" }
+        return (provider(ref.providerID)?.name ?? "Removed provider") + " · " + ref.model
+    }
+
+    func active(_ id: UUID) -> Bool { !disabledProviders.contains(id) && provider(id) != nil }
+
+    func choices(in lists: [UUID: [String]], search: String = "") -> [AssistModelRef] {
+        let terms = search.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+        return providers.filter { !disabledProviders.contains($0.id) }.flatMap { profile in
+            (lists[profile.id] ?? []).compactMap { model -> AssistModelRef? in
+                let label = profile.name + " " + model
+                guard terms.allSatisfy({ label.localizedCaseInsensitiveContains($0) }) else { return nil }
+                return AssistModelRef(providerID: profile.id, model: model)
+            }
+        }
+    }
+
+    func resolve(_ ref: AssistModelRef?, in lists: [UUID: [String]]) -> AssistProvider? {
+        guard let ref, active(ref.providerID), lists[ref.providerID]?.contains(ref.model) == true,
+              var profile = provider(ref.providerID) else { return nil }
+        profile.model = ref.model
+        return profile
+    }
+
+    func route(for tool: AssistAction, in lists: [UUID: [String]]) -> AssistProvider? {
+        guard tool.usesModel else { return nil }
+        return resolve(tool.modelOverride, in: lists) ?? resolve(defaultModel, in: lists)
+    }
+
     var actions = AssistDefaults.actions
 
     var ordered: [AssistAction] { actions.filter(\.pinned) + actions.filter { !$0.pinned } }
@@ -108,6 +151,29 @@ struct AssistConfiguration: Codable, Equatable {
         if action.kind != .spacing && action.kind != .convert &&
             action.instruction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             throw AssistFailure(action.kind == .fixed ? "Enter the snippet text." : "Add instructions for the model.")
+        }
+    }
+}
+
+extension AssistConfiguration {
+    private enum Legacy: String, CodingKey { case provider }
+
+    init(from decoder: Decoder) throws {
+        let data = try decoder.container(keyedBy: CodingKeys.self)
+        actions = try data.decode([AssistAction].self, forKey: .actions)
+        if data.contains(.providers) {
+            providers = try data.decode([AssistProvider].self, forKey: .providers)
+            disabledProviders = try data.decodeIfPresent(Set<UUID>.self, forKey: .disabledProviders) ?? []
+            defaultModel = try data.decodeIfPresent(AssistModelRef.self, forKey: .defaultModel)
+        } else if var legacy = try decoder.container(keyedBy: Legacy.self)
+            .decodeIfPresent(AssistProvider.self, forKey: .provider) {
+            let model = legacy.model.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !model.isEmpty { defaultModel = AssistModelRef(providerID: legacy.id, model: model) }
+            legacy.model = ""
+            providers = [legacy]
+        }
+        guard Set(providers.map(\.id)).count == providers.count else {
+            throw AssistFailure("Duplicate provider IDs in Assist settings.")
         }
     }
 }

@@ -17,6 +17,8 @@ enum AssistProviderError: LocalizedError, Equatable {
     case streamError
     case emptyInstruction
 
+    var denied: Bool { self == .httpStatus(401) || self == .httpStatus(403) }
+
     var errorDescription: String? {
         switch self {
         case .providerName: "Provider name is required."
@@ -60,10 +62,11 @@ enum AssistClient {
         let data = try await sendJSON(request)
         do {
             let body = try JSONDecoder().decode(ModelsResponse.self, from: data)
-            return (body.data ?? []).compactMap { item in
+            guard let items = body.data else { throw AssistProviderError.invalidResponse }
+            return Set(items.compactMap { item -> String? in
                 let model = item.id?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
                 return model.isEmpty ? nil : model
-            }.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+            }).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
         } catch {
             throw AssistProviderError.invalidResponse
         }
@@ -126,11 +129,11 @@ enum AssistClient {
         try AssistProviderKeychain.setKey(key, for: id)
     }
 
-    static func validate(_ provider: AssistProvider) throws {
+    static func validate(_ provider: AssistProvider, requireModel: Bool = true) throws {
         guard !provider.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw AssistProviderError.providerName
         }
-        guard !provider.model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+        guard !requireModel || !provider.model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw AssistProviderError.modelName
         }
         _ = try normalizedBaseURL(provider.baseURL)
@@ -167,7 +170,7 @@ enum AssistClient {
     ) throws -> URLRequest {
         let endpoint = try endpointURL(provider.baseURL, path: path)
         var request = URLRequest(url: endpoint, cachePolicy: .reloadIgnoringLocalCacheData,
-                                 timeoutInterval: requestTimeout)
+                                 timeoutInterval: method == "GET" ? 10 : requestTimeout)
         request.httpMethod = method
         request.setValue(acceptHeader(stream: stream), forHTTPHeaderField: "Accept")
         if let body {
@@ -175,7 +178,7 @@ enum AssistClient {
             do { request.httpBody = try JSONEncoder().encode(body) }
             catch { throw AssistProviderError.invalidResponse }
         }
-        let key = try keyOverride ?? AssistProviderKeychain.key(provider.id)
+        let key = try keyOverride ?? AssistProviderKeychain.key(provider.keyID)
         if let key, !key.isEmpty { request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization") }
         return request
     }

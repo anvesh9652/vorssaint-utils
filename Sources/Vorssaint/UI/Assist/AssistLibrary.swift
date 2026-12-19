@@ -28,33 +28,147 @@ final class AssistLibrary: ObservableObject {
         sync()
     }
 
+    @Published private(set) var models: [UUID: [String]] = [:]
+    @Published private(set) var issues: [UUID: String] = [:]
+    @Published private(set) var loading: [UUID: Task<Void, Never>] = [:]
+    private var checked: [UUID: Date] = [:]
+
     func connect(_ provider: AssistProvider, key: String, clear: Bool) throws {
-        try AssistClient.validate(provider)
-        var next = config
         var saved = provider
-        let old = config.provider
-        // A new endpoint never inherits a token. Commit its new Keychain
-        // entry before replacing the old profile, then retire the old key.
-        let rotate = clear || !key.isEmpty || old?.baseURL != saved.baseURL
+        saved.name = saved.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        saved.baseURL = saved.baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        saved.model = ""
+        try AssistClient.validate(saved, requireModel: false)
+        guard !config.providers.contains(where: {
+            $0.id != saved.id && $0.name.localizedCaseInsensitiveCompare(saved.name) == .orderedSame
+        }) else { throw AssistFailure("Give each provider a distinct name.") }
+        var next = config
+        let old = config.provider(saved.id)
+        let token = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Rotate only the Keychain account. Tool references keep their stable provider ID.
+        let rotate = clear || !token.isEmpty || old?.baseURL != saved.baseURL
         if rotate {
-            saved.id = UUID()
-            if !clear && !key.isEmpty { try AssistClient.setKey(key, for: saved.id) }
-        } else if let old { saved.id = old.id }
-        next.provider = saved
+            saved.credentialID = UUID()
+            if !clear && !token.isEmpty { try AssistClient.setKey(token, for: saved.keyID) }
+        }
+        if let index = next.providers.firstIndex(where: { $0.id == saved.id }) {
+            next.providers[index] = saved
+        } else { next.providers.append(saved) }
         do { try save(next) }
         catch {
-            if rotate { try? AssistClient.setKey(nil, for: saved.id) }
+            if rotate { try? AssistClient.setKey(nil, for: saved.keyID) }
             throw error
         }
-        if rotate, let old { try AssistClient.setKey(nil, for: old.id) }
+        invalidate(saved.id)
+        refresh(saved.id)
+        if rotate, let old { try AssistClient.setKey(nil, for: old.keyID) }
     }
 
-    func disconnect() throws {
-        guard let old = config.provider else { return }
+    func disconnect(_ id: UUID) throws {
+        guard let old = config.provider(id) else { return }
         var next = config
-        next.provider = nil
-        try AssistClient.setKey(nil, for: old.id)
+        next.providers.removeAll { $0.id == id }
+        next.disabledProviders.remove(id)
+        if next.defaultModel?.providerID == id { next.defaultModel = nil }
+        for index in next.actions.indices where next.actions[index].modelOverride?.providerID == id {
+            next.actions[index].modelOverride = nil
+        }
         try save(next)
+        invalidate(id)
+        try AssistClient.setKey(nil, for: old.keyID)
+    }
+
+    func enable(_ id: UUID, _ enabled: Bool) throws {
+        var next = config
+        if enabled { next.disabledProviders.remove(id) } else { next.disabledProviders.insert(id) }
+        try save(next)
+        invalidate(id)
+        if enabled { refresh(id) }
+    }
+
+    func setDefault(_ model: AssistModelRef) throws {
+        guard config.resolve(model, in: models) != nil else { throw AssistFailure("Model unavailable.") }
+        var next = config
+        next.defaultModel = model
+        try save(next)
+    }
+
+    private func invalidate(_ id: UUID) {
+        loading.removeValue(forKey: id)?.cancel()
+        checked[id] = nil
+        models[id] = nil
+        issues[id] = nil
+    }
+
+    func discover(force: Bool = false) {
+        for profile in config.providers { refresh(profile.id, force: force) }
+    }
+
+    private func refresh(_ id: UUID, force: Bool = false) {
+        guard config.active(id), let profile = config.provider(id), loading[id] == nil else { return }
+        if !force, let last = checked[id], Date().timeIntervalSince(last) < (issues[id] == nil ? 300 : 30) { return }
+        issues[id] = nil
+        models[id] = nil
+        loading[id] = Task {
+            do {
+                let list = try await AssistClient.models(profile)
+                guard !Task.isCancelled else { return }
+                models[id] = list
+                if list.isEmpty { issues[id] = "No models returned" }
+            } catch {
+                guard !Task.isCancelled else { return }
+                if let failure = error as? AssistProviderError, failure.denied {
+                    issues[id] = "Access denied. Check the API key."
+                } else { issues[id] = error.localizedDescription }
+            }
+            checked[id] = Date()
+            loading[id] = nil
+        }
+    }
+
+    func routeLabel(_ tool: AssistAction?) -> String {
+        guard let tool else { return config.label(config.defaultModel) }
+        guard tool.usesModel else { return "Local" }
+        if let ref = tool.modelOverride, config.active(ref.providerID), checked[ref.providerID] == nil {
+            return config.label(ref)
+        }
+        if let route = config.route(for: tool, in: models) { return route.name + " · " + route.model }
+        return config.label(config.defaultModel)
+    }
+
+    /// Settings examples, panel actions and shortcuts use the same routing policy.
+    func run(_ tool: AssistAction, input: String, keepIndentation: Bool,
+             update: @escaping @MainActor (String) -> Void) async throws -> String {
+        if !tool.usesModel {
+            return try await tool.run(input: input, provider: nil, keepIndentation: keepIndentation, update: update)
+        }
+        try Task.checkCancellation()
+        let fallback = config.defaultModel
+        var attempted = Set<AssistModelRef>()
+        for ref in [tool.modelOverride, fallback].compactMap({ $0 }) {
+            guard attempted.insert(ref).inserted, config.active(ref.providerID) else { continue }
+            try Task.checkCancellation()
+            refresh(ref.providerID)
+            await loading[ref.providerID]?.value
+            try Task.checkCancellation()
+            guard let profile = config.resolve(ref, in: models) else { continue }
+            do {
+                return try await tool.run(input: input, provider: profile, keepIndentation: keepIndentation, update: update)
+            } catch let error as AssistProviderError {
+                try Task.checkCancellation()
+                guard config.provider(profile.id)?.keyID == profile.keyID, config.active(profile.id) else { throw error }
+                // Only explicit pre-generation rejection can retry. Never replay a partial response.
+                if error.denied {
+                    invalidate(profile.id)
+                    issues[profile.id] = "Access denied. Check the API key."
+                    checked[profile.id] = Date()
+                } else if error == .httpStatus(404) {
+                    models[profile.id]?.removeAll { $0 == ref.model }
+                } else { throw error }
+                if ref == fallback { throw error }
+            }
+        }
+        throw AssistFailure("No available model. Check active providers and the default in Assist → Models.")
     }
 
     func store(_ tool: AssistAction) throws {

@@ -90,10 +90,9 @@ final class AssistSession: ObservableObject {
             return
         }
         busy = true
-        let provider = AssistLibrary.shared.config.provider
         task = Task {
             do {
-                let output = try await tool.run(input: source, provider: provider,
+                let output = try await AssistLibrary.shared.run(tool, input: source,
                     keepIndentation: UserDefaults.standard.bool(forKey: DefaultsKey.assistKeepIndentation)) { value in
                         if !Task.isCancelled { self.result = value }
                     }
@@ -231,7 +230,7 @@ private struct AssistReview: View {
                     if session.busy { ProgressView().controlSize(.small) }
                     Text(session.action?.name ?? "Choose a tool")
                     Spacer()
-                    Text(library.config.provider?.model ?? "No model connected")
+                    Text(library.routeLabel(session.action))
                         .lineLimit(1).foregroundStyle(.secondary)
                 }.font(.caption)
                 excerpt(session.result, label: AssistStrings(l10n.language).preview, color: .accentColor)

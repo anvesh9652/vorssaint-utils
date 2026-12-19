@@ -5,7 +5,153 @@ import SwiftUI
 
 struct AssistModelEditor: View {
     @ObservedObject private var library = AssistLibrary.shared
-    @State private var draft: AssistProvider
+    @State private var editing: AssistProvider?
+    @State private var expanded = Set<UUID>()
+    @State private var problem = ""
+
+    var body: some View {
+        if let editing {
+            AssistProviderEditor(draft: editing) { self.editing = nil }.id(editing.id)
+        } else {
+            Form {
+                Section("Default model") {
+                    AssistModelPicker(selection: library.config.defaultModel, inherits: false) { choice in
+                        if let choice { attempt { try library.setDefault(choice) } }
+                    }
+                    Text("Used for custom instructions and tools with no available override. This may send input to a different provider.")
+                        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+                Section {
+                    HStack {
+                        Button { editing = AssistProvider() } label: { Label("Add provider", systemImage: "plus") }
+                        Spacer()
+                        Button { library.discover(force: true) } label: { Label("Refresh", systemImage: "arrow.clockwise") }
+                    }
+                    if library.config.providers.isEmpty {
+                        Text("Connect an OpenAI-compatible endpoint to discover its models.").foregroundStyle(.secondary)
+                    }
+                    ForEach(library.config.providers) { profile in
+                        providerRow(profile)
+                    }
+                } header: { Text("Providers") }
+                if !problem.isEmpty { Text(problem).foregroundStyle(.red) }
+            }.formStyle(.grouped).onAppear { library.discover() }
+        }
+    }
+
+    private func attempt(_ change: () throws -> Void) {
+        do { try change(); problem = "" } catch { problem = error.localizedDescription }
+    }
+
+    private func providerRow(_ profile: AssistProvider) -> some View {
+        let id = profile.id
+        let active = library.config.active(id)
+        let models = library.models[id] ?? []
+        return VStack(alignment: .leading, spacing: 7) {
+            HStack {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(profile.name).font(.headline)
+                    Text(profile.baseURL).foregroundStyle(.secondary).font(.caption).lineLimit(1)
+                }
+                Spacer()
+                if library.loading[id] != nil { ProgressView().controlSize(.small) }
+                Button("Edit") { editing = profile }.accessibilityLabel("Edit " + profile.name)
+                Toggle(profile.name, isOn: Binding(get: { active }, set: { value in
+                    attempt { try library.enable(id, value) }
+                })).labelsHidden().toggleStyle(.switch).controlSize(.small)
+            }
+            if !active { Text("Inactive").font(.caption).foregroundStyle(.secondary) }
+            else if let issue = library.issues[id] { Text(issue).font(.caption).foregroundStyle(.orange) }
+            else if !models.isEmpty {
+                DisclosureGroup("\(models.count) models", isExpanded: Binding(
+                    get: { expanded.contains(id) }, set: { if $0 { expanded.insert(id) } else { expanded.remove(id) } }
+                )) {
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 6) {
+                            ForEach(models, id: \.self) { model in
+                                Text(verbatim: model).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                        }
+                    }.frame(height: min(CGFloat(models.count) * 24, 160))
+                }.font(.callout)
+            }
+        }.padding(.vertical, 4)
+    }
+}
+
+private struct AssistModelPicker: View {
+    @ObservedObject private var library = AssistLibrary.shared
+    let selection: AssistModelRef?
+    let inherits: Bool
+    var choose: (AssistModelRef?) -> Void
+    @State private var open = false
+    @State private var query = ""
+    @FocusState private var searching: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Button { query = ""; open = true } label: {
+                HStack {
+                    Image(systemName: "cpu")
+                    Text(inherits && selection == nil ? "Use default" : library.config.label(selection)).lineLimit(1)
+                    Spacer()
+                    Image(systemName: "chevron.up.chevron.down").font(.caption)
+                }.contentShape(Rectangle())
+            }.buttonStyle(.plain).foregroundStyle(Color.accentColor)
+                .popover(isPresented: $open) { results }
+            if inherits && selection == nil {
+                Text(library.config.label(library.config.defaultModel)).font(.caption).foregroundStyle(.secondary)
+            } else if let selection, library.loading[selection.providerID] == nil,
+                      library.config.resolve(selection, in: library.models) == nil {
+                Text(inherits ? "Unavailable. Uses the default when available." : "Default unavailable. Choose another model.")
+                    .font(.caption).foregroundStyle(.orange)
+            }
+        }.onAppear { library.discover() }
+    }
+
+    private var results: some View {
+        let items = library.config.choices(in: library.models, search: query)
+        return VStack(spacing: 8) {
+            HStack {
+                TextField("Search providers and models", text: $query).focused($searching)
+                if !library.loading.isEmpty { ProgressView().controlSize(.small) }
+                Button { library.discover(force: true) } label: { Image(systemName: "arrow.clockwise") }
+                    .accessibilityLabel("Refresh models")
+            }
+            Divider()
+            if inherits { row(nil) }
+            ScrollView {
+                LazyVStack(spacing: 2) {
+                    ForEach(items, id: \.self) { ref in row(ref) }
+                    if items.isEmpty && library.loading.isEmpty {
+                        Text(query.isEmpty ? "No models available from active providers." : "No matches.")
+                            .foregroundStyle(.secondary).padding()
+                    }
+                }
+            }
+        }.padding(12).frame(width: 360, height: 320)
+            .onAppear { library.discover(); searching = true }
+    }
+
+    private func row(_ ref: AssistModelRef?) -> some View {
+        Button { choose(ref); open = false } label: {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(ref?.model ?? "Use default").lineLimit(2)
+                    Text(ref.flatMap { library.config.provider($0.providerID)?.name }
+                         ?? library.config.label(library.config.defaultModel)).font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+                if ref == selection { Image(systemName: "checkmark").foregroundStyle(Color.accentColor) }
+            }.padding(6).contentShape(Rectangle())
+                .background(Color.accentColor.opacity(ref == selection ? 0.10 : 0), in: RoundedRectangle(cornerRadius: 6))
+        }.buttonStyle(.plain)
+    }
+}
+
+private struct AssistProviderEditor: View {
+    @ObservedObject private var library = AssistLibrary.shared
+    @State var draft: AssistProvider
     @State private var key = ""
     @State private var clear = false
     @State private var models: [String] = []
@@ -15,13 +161,8 @@ struct AssistModelEditor: View {
     @State private var remove = false
     var back: () -> Void
 
-    init(back: @escaping () -> Void) {
-        self.back = back
-        _draft = State(initialValue: AssistLibrary.shared.config.provider ??
-            AssistProvider(name: "On this Mac", baseURL: "http://127.0.0.1:1234/v1"))
-    }
-
-    private var sameEndpoint: Bool { draft.baseURL == library.config.provider?.baseURL }
+    private var existing: AssistProvider? { library.config.provider(draft.id) }
+    private var sameEndpoint: Bool { draft.baseURL == existing?.baseURL }
     private var override: String? {
         if clear { return "" }
         return key.isEmpty && sameEndpoint ? nil : key
@@ -44,9 +185,9 @@ struct AssistModelEditor: View {
                 Text("Use the API base path, including /v1 when required. Keys are stored in Keychain. Changing the URL requires a new key.")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }.disabled(work != nil)
-            Section("Model") {
+            Section("Optional connection test") {
                 HStack {
-                    TextField("Model ID", text: $draft.model, prompt: Text("Choose or type a model ID"))
+                    TextField("Model ID", text: $draft.model, prompt: Text("Only needed for a test request"))
                     if !models.isEmpty {
                         Menu("Choose") {
                             ForEach(models, id: \.self) { model in Button(model) { draft.model = model } }
@@ -71,11 +212,12 @@ struct AssistModelEditor: View {
             }
             Section {
                 HStack {
-                    if library.config.provider != nil {
+                    Button("Cancel") { back() }
+                    if existing != nil {
                         Button("Disconnect…", role: .destructive) { remove = true }
                     }
                     Spacer()
-                    Button("Save connection") {
+                    Button("Save provider") {
                         do { try library.connect(draft, key: key, clear: clear); back() }
                         catch { report(error) }
                     }.buttonStyle(.borderedProminent)
@@ -83,14 +225,18 @@ struct AssistModelEditor: View {
             }
         }
         .formStyle(.grouped)
-        .onChange(of: draft.baseURL) { _, _ in models = []; key = ""; clear = false; status = "" }
+        .onChange(of: draft.baseURL) { _, _ in models = []; draft.model = ""; key = ""; clear = false; status = "" }
+        .onChange(of: key) { _, _ in models = []; draft.model = ""; status = "" }
+        .onChange(of: clear) { _, _ in models = []; draft.model = ""; status = "" }
         .onChange(of: draft.model) { _, _ in status = "" }
         .onDisappear { stop(); key = "" }
-        .alert("Disconnect and remove the stored key?", isPresented: $remove) {
+        .alert("Remove this provider and its saved key?", isPresented: $remove) {
             Button("Cancel", role: .cancel) {}
             Button("Disconnect", role: .destructive) {
-                do { try library.disconnect(); back() } catch { report(error) }
+                do { try library.disconnect(draft.id); back() } catch { report(error) }
             }
+        } message: {
+            Text("Tools assigned to this provider will use the default. If this provider supplied the default, choose a new one.")
         }
     }
 
@@ -104,6 +250,7 @@ struct AssistModelEditor: View {
     private func test(discover: Bool) {
         status = ""
         failed = false
+        if discover { models = [] }
         let profile = draft
         let token = override
         work = Task {
@@ -112,7 +259,7 @@ struct AssistModelEditor: View {
                     let list = try await AssistClient.models(profile, keyOverride: token)
                     try Task.checkCancellation()
                     models = Array(Set(list)).sorted()
-                    status = list.isEmpty ? "No models returned. Enter the model ID manually." : "Choose a model above."
+                    status = list.isEmpty ? "No models returned." : "Models found. Save without picking one or select one to test."
                 } else {
                     _ = try await AssistClient.complete(profile, messages: [
                         AssistMessage(role: "user", content: "Reply with only OK.")
@@ -167,6 +314,13 @@ struct AssistToolEditor: View {
                     }
                 }
                 Toggle("Pin to Assist", isOn: $draft.pinned)
+            }
+            if draft.usesModel {
+                Section("Model") {
+                    AssistModelPicker(selection: draft.modelOverride, inherits: true) { draft.modelOverride = $0 }
+                    Text("If this model becomes unavailable, input goes to the default model, which may use another provider.")
+                        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
             }
             Section("Shortcut behavior") {
                 Toggle("Require selected text", isOn: $draft.selectionOnly)
@@ -226,7 +380,7 @@ struct AssistToolEditor: View {
         let tool = draft
         work = Task {
             do {
-                let output = try await tool.run(input: example, provider: library.config.provider,
+                let output = try await library.run(tool, input: example,
                     keepIndentation: UserDefaults.standard.bool(forKey: DefaultsKey.assistKeepIndentation)) { value in
                         if !Task.isCancelled { sample = value }
                     }

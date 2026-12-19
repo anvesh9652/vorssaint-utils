@@ -16,8 +16,8 @@ struct AssistSettings: View {
     var body: some View {
         if model {
             VStack(spacing: 0) {
-                header("Model connection") { model = false }
-                AssistModelEditor { model = false }
+                header("Models and providers") { model = false }
+                AssistModelEditor()
             }
         } else if let tool = editing {
             VStack(spacing: 0) {
@@ -47,7 +47,7 @@ struct AssistSettings: View {
                     VStack(alignment: .leading, spacing: 4) {
                         HStack {
                             Text("Assist").font(.title2.bold())
-                            Text("Phase 5").font(.caption.weight(.medium)).foregroundStyle(Color.accentColor)
+                            Text("Phase 6").font(.caption.weight(.medium)).foregroundStyle(Color.accentColor)
                         }
                         Text("Choose a tool for selected text, an entire field or a draft in Utilities.")
                             .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
@@ -55,9 +55,9 @@ struct AssistSettings: View {
                 }.padding(.vertical, 5)
                 Button { model = true } label: {
                     HStack {
-                        Label("Model", systemImage: "cpu")
+                        Label("Models", systemImage: "cpu")
                         Spacer()
-                        Text(library.config.provider?.model ?? "Set up a connection").foregroundStyle(Color.accentColor)
+                        Text(library.config.label(library.config.defaultModel)).lineLimit(1).foregroundStyle(Color.accentColor)
                         Image(systemName: "chevron.right").foregroundStyle(.secondary)
                     }.contentShape(Rectangle())
                 }.buttonStyle(.plain)
@@ -101,7 +101,7 @@ struct AssistSettings: View {
                 HStack {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(tool.name)
-                        Text((tool.usesModel ? "AI" : "Local") + " · " + tool.mode.title)
+                        Text(library.routeLabel(tool) + " · " + tool.mode.title).lineLimit(1)
                             .foregroundStyle(.secondary).font(.caption)
                     }
                     Spacer()
@@ -154,6 +154,7 @@ struct AssistChoices: View {
 
 struct AssistPanel: View {
     @ObservedObject private var library = AssistLibrary.shared
+    @State private var currentTool: AssistAction?
     @State private var input = ""
     @State private var result = ""
     @State private var status = ""
@@ -167,7 +168,7 @@ struct AssistPanel: View {
             HStack {
                 Button(action: close) { Label("Assist", systemImage: "chevron.left").font(.headline) }.buttonStyle(.plain)
                 Spacer()
-                Button(library.config.provider?.model ?? "Set up model") {
+                Button(library.routeLabel(currentTool)) {
                     SettingsRouter.shared.page = .assist
                     appDelegate()?.openSettingsWindow()
                 }.lineLimit(1).buttonStyle(.link)
@@ -176,7 +177,7 @@ struct AssistPanel: View {
                 HStack {
                     Text("Type or paste text").foregroundStyle(.secondary)
                     Spacer()
-                    Button("Clear") { input = ""; instruction = ""; result = ""; status = "" }
+                    Button("Clear") { input = ""; instruction = ""; result = ""; status = ""; currentTool = nil }
                         .buttonStyle(.link).disabled(work != nil)
                 }
                 TextEditor(text: $input).font(.body).frame(height: 76).padding(5)
@@ -207,12 +208,12 @@ struct AssistPanel: View {
     private func run(_ tool: AssistAction) {
         guard work == nil else { return }
         let source = input
-        let provider = library.config.provider
         result = ""
+        currentTool = tool
         status = tool.name
         work = Task {
             do {
-                let output = try await tool.run(input: source, provider: provider, keepIndentation: keep) { partial in
+                let output = try await library.run(tool, input: source, keepIndentation: keep) { partial in
                     if !Task.isCancelled { result = partial }
                 }
                 try Task.checkCancellation()
