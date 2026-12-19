@@ -27,7 +27,8 @@ enum AssistProviderTests {
         let first = ChatExchange(prompt: "Use euros.", model: "A",
                                  output: ChatOutput(answer: "Understood.", reasoning: "private"))
         let second = ChatExchange(prompt: "/summarize briefly", model: "A",
-                                  expanded: "Summarize:\nBudget: €80\n\nbriefly",
+                                  command: ChatPreset.invocation("/summarize briefly", in: [.summary]),
+                                  presetText: "Summarize:\nBudget: €80",
                                   output: ChatOutput(answer: "€80 available."))
         let next = ChatExchange(prompt: "Half of that?", model: "B")
         let request = next.requestMessages(after: [first, second])

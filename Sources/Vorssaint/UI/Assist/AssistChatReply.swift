@@ -28,6 +28,43 @@ struct ChatCopy: View {
     }
 }
 
+private struct ChatCommandLabel: View {
+    let name: String
+    let preview: String?
+    @State private var overLabel = false
+    @State private var overPreview = false
+    @State private var showing = false
+
+    var body: some View {
+        Text(verbatim: "/" + name)
+            .fontWeight(.medium).foregroundStyle(Color.accentColor)
+            .padding(.horizontal, 6).padding(.vertical, 2)
+            .background(Color.accentColor.opacity(0.1), in: RoundedRectangle(cornerRadius: 5))
+            .contentShape(Rectangle())
+            .onHover { overLabel = $0 }
+            .onTapGesture { showing = preview != nil }
+            .task(id: (overLabel || overPreview) && preview != nil) {
+                let visible = (overLabel || overPreview) && preview != nil
+                guard visible != showing else { return }
+                do {
+                    try await Task.sleep(for: .milliseconds(visible ? 150 : 220))
+                    showing = visible
+                } catch { return }
+            }
+            .popover(isPresented: $showing, arrowEdge: .bottom) {
+                ScrollView {
+                    Text(verbatim: preview ?? "")
+                        .font(.system(size: 14)).lineSpacing(3).textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading).padding(14)
+                }
+                .scrollBounceBehavior(.basedOnSize)
+                .frame(width: 390).frame(maxHeight: 280)
+                .onHover { overPreview = $0 }
+                .onDisappear { overPreview = false }
+            }
+    }
+}
+
 struct ChatReply: View {
     let turn: AssistChat.Exchange
     var streaming = false
@@ -36,13 +73,20 @@ struct ChatReply: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
-            Text(verbatim: turn.prompt)
-                .foregroundStyle(.secondary).textSelection(.enabled).lineSpacing(3)
-                .padding(.leading, 10)
-                .overlay(alignment: .leading) {
-                    Capsule().fill(Color.accentColor.opacity(0.65)).frame(width: 3)
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                if let command = turn.command {
+                    ChatCommandLabel(name: command.preset.name, preview: turn.presetText)
+                    if !command.extra.isEmpty {
+                        Text(verbatim: command.extra).foregroundStyle(.secondary).textSelection(.enabled)
+                    }
+                } else {
+                    Text(verbatim: turn.prompt).foregroundStyle(.secondary).textSelection(.enabled)
                 }
-                .help(Text(verbatim: turn.expanded ?? ""))
+            }
+            .lineSpacing(3).padding(.leading, 10)
+            .overlay(alignment: .leading) {
+                Capsule().fill(Color.accentColor.opacity(0.65)).frame(width: 3)
+            }
             if !turn.output.tools.isEmpty {
                 Label(turn.output.tools.joined(separator: " · "), systemImage: "wrench.and.screwdriver")
                     .font(.system(size: 13)).foregroundStyle(.secondary)

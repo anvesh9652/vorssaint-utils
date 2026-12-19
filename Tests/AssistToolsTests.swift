@@ -254,19 +254,17 @@ enum AssistToolsTests {
         suite.expect(ChatPreset.matches("/summarize ", in: starter).isEmpty
                      && ChatPreset.matches("/summarize extra", in: starter).isEmpty, "Committed preset stays out of autocomplete")
         let more = ChatPreset.invocation("/SUMMARIZE in French\n  Keep bullets", in: starter)
-        let expanded = more?.expanded(["selection": lines]) ?? ""
-        suite.expect(expanded.contains(lines) && expanded.hasSuffix("\nin French\n  Keep bullets"),
+        suite.expect(more?.expanded(["selection": lines]).hasSuffix(lines + "\n\nin French\n  Keep bullets") == true,
                      "Optional context follows the expanded preset and retains indentation")
         let typed = "/summarize in three bullet points"
-        let request = ChatPreset.invocation(typed, in: starter)?.expanded(["selection": lines]) ?? ""
-        let exchange = ChatExchange(prompt: typed, model: "test", expanded: request)
-        suite.expect(exchange.prompt == typed && exchange.requestMessages(after: []).first?.content == request
-                     && request.contains(lines) && request.hasSuffix("\nin three bullet points")
-                     && !request.contains("one sentence"), "Preserve the visible request and avoid competing summary formats")
-        let personal = ChatPreset(name: "brief", template: "Write a paragraph about {selection}")
-        let override = ChatPreset.invocation("/brief use bullets", in: [personal])?.expanded(["selection": lines])
-        suite.expect(override?.hasPrefix("Write a paragraph about " + lines) == true
-                     && override?.hasSuffix("\nuse bullets") == true, "Custom templates keep their content and user additions")
+        let invocation = ChatPreset.invocation(typed, in: starter)
+        let resolved = ChatPreset.summary.expand(["selection": lines])
+        let exchange = ChatExchange(prompt: typed, model: "test", command: invocation, presetText: resolved)
+        suite.expect(exchange.command?.extra == "in three bullet points" && exchange.presetText == resolved
+                     && exchange.presetText?.contains("three bullet points") == false,
+                     "Hover preview excludes the separately displayed user request")
+        suite.expect(exchange.requestMessages(after: []).first?.content == resolved + "\n\nin three bullet points",
+                     "The model receives both parts once without changing the preset")
         suite.expect(ChatPreset.invocation("/summarize", in: starter)?.extra == ""
                      && ChatPreset.invocation("/summarized", in: starter) == nil
                      && ChatPreset.invocation("see /summarize", in: starter) == nil, "Exact leading commands only")

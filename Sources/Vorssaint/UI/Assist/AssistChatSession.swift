@@ -164,7 +164,7 @@ final class AssistChat: ObservableObject {
         let search = web
         let clipboard = NSPasteboard.general.changeCount
         let stats = UserDefaults.standard.bool(forKey: "assist.chat.stats")
-        let exchange = Exchange(prompt: prompt, model: library.config.label(ref))
+        let exchange = Exchange(prompt: prompt, model: library.config.label(ref), command: command)
         pending = exchange
         last = Date()
         draft = ""
@@ -176,9 +176,9 @@ final class AssistChat: ObservableObject {
                 if let command {
                     let automatic = try await values(for: command.preset, model: ref.model)
                     try Task.checkCancellation()
-                    let expanded = command.expanded(automatic.merging(custom) { original, _ in original })
-                    completed.expanded = expanded
-                    pending?.expanded = expanded
+                    let resolved = command.preset.expand(automatic.merging(custom) { original, _ in original })
+                    completed.presetText = resolved
+                    pending?.presetText = resolved
                 }
                 let messages = completed.requestMessages(after: turns)
                 let result = try await library.chat(messages, using: ref, web: search, stats: stats) { output in
