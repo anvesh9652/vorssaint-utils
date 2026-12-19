@@ -93,8 +93,7 @@ final class AssistChat: ObservableObject {
     private init() {
         let defaults = UserDefaults.standard
         model = defaults.data(forKey: "assist.chat.model").flatMap { try? JSONDecoder().decode(AssistModelRef.self, from: $0) }
-        presets = defaults.data(forKey: "assist.chat.presets").flatMap { try? JSONDecoder().decode([ChatPreset].self, from: $0) }
-            ?? ChatPreset.examples
+        presets = ChatPreset.load(defaults.data(forKey: "assist.chat.presets"))
     }
 
     func toggle() {

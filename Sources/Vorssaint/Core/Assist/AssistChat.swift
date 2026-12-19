@@ -8,11 +8,49 @@ struct ChatPreset: Codable, Identifiable, Equatable {
     var name: String
     var template: String
 
-    static let examples = [
+    static let summary = Self(
+        id: UUID(uuidString: "BD6600B4-3F22-4D57-B374-A858F9DBE27C")!,
+        name: "summarize",
+        template: """
+        Summarize the selected text in one sentence, then list the key points in concise bullets. \
+        Preserve important names, dates and numbers. If there are action items, list them with any \
+        stated owners and deadlines. Use only information in the text.
+
+        {selection}
+        """
+    )
+
+    // Earlier releases assigned random IDs to examples. Only replace the
+    // untouched starter set. Preserve edited lists and intentional empty lists.
+    private static let original = [
         Self(name: "compare", template: "Compare {{first}} and {{second}} in a table. Include trade-offs."),
         Self(name: "teach", template: "Teach me {{topic}} with a concrete example and a short exercise."),
         Self(name: "plan", template: "Today is {{date}}. Help me plan {{goal}} by {{deadline}}.")
     ]
+
+    static func load(_ data: Data?) -> [Self] {
+        guard let data, let stored = try? JSONDecoder().decode([Self].self, from: data) else { return [summary] }
+        return stored.elementsEqual(original, by: { $0.name == $1.name && $0.template == $1.template })
+            ? [summary] : stored
+    }
+
+    var command: String {
+        var value = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if value.first == "/" { value.removeFirst() }
+        return value.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    func validationError(in presets: [Self]) -> String? {
+        let key = command
+        guard key.contains(where: { $0.isLetter || $0.isNumber }),
+              !key.contains("/"), !key.contains(where: \.isNewline) else {
+            return "Enter a command name, for example summarize."
+        }
+        if presets.contains(where: { $0.id != id && $0.name.caseInsensitiveCompare(key) == .orderedSame }) {
+            return "/\(key) already exists. Choose another name."
+        }
+        return template.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Enter a prompt to save this preset." : nil
+    }
 
     static func matches(_ draft: String, in presets: [Self]) -> [Self] {
         guard draft.first == "/", !draft.contains("\n") else { return [] }

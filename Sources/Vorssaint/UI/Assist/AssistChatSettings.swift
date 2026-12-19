@@ -18,6 +18,8 @@ struct AssistChatSettings: View {
     }
     @State private var tab = Tab.general
     @State private var editing: ChatPreset?
+    @State private var deleting: ChatPreset?
+    @State private var resetting = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -106,16 +108,41 @@ struct AssistChatSettings: View {
                         Spacer()
                         Button("New preset") { editing = ChatPreset(name: "", template: "") }
                     }
-                    ForEach(chat.presets) { preset in
-                        Button { editing = preset } label: {
-                            HStack {
-                                Text("/" + preset.name).fontWeight(.medium)
-                                Text(preset.template).lineLimit(1).foregroundStyle(.secondary)
-                                Spacer()
-                                Image(systemName: "pencil")
-                            }.contentShape(Rectangle())
-                        }.buttonStyle(.plain)
+                    if chat.presets.isEmpty {
+                        Text("No presets yet. Create one or restore the built-in preset.").foregroundStyle(.secondary)
                     }
+                    ForEach(chat.presets) { preset in
+                        HStack(spacing: 12) {
+                            Button { editing = preset } label: {
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text("/" + preset.name).fontWeight(.medium)
+                                        Text(verbatim: preset.template).lineLimit(1).foregroundStyle(.secondary)
+                                    }
+                                    Spacer()
+                                    Image(systemName: "pencil")
+                                }.contentShape(Rectangle())
+                            }.buttonStyle(.plain).help("Edit /\(preset.name)")
+                            Button(role: .destructive) { deleting = preset } label: {
+                                Image(systemName: "trash")
+                            }.buttonStyle(.borderless).help("Delete /\(preset.name)")
+                                .accessibilityLabel("Delete /\(preset.name)")
+                        }
+                    }
+                    Button("Reset presets…") { resetting = true }
+                        .disabled(chat.presets == [.summary])
+                }
+                .alert("Delete /\(deleting?.name ?? "")?", isPresented: Binding(
+                    get: { deleting != nil }, set: { if !$0 { deleting = nil } }
+                ), presenting: deleting) { item in
+                    Button("Delete", role: .destructive) { chat.presets.removeAll { $0.id == item.id } }
+                    Button("Cancel", role: .cancel) {}
+                }
+                .alert("Reset chat presets?", isPresented: $resetting) {
+                    Button("Reset presets", role: .destructive) { chat.presets = [.summary] }
+                    Button("Cancel", role: .cancel) {}
+                } message: {
+                    Text("This removes all custom chat presets and restores /summarize. Assist actions are unchanged.")
                 }
             }
         }
@@ -126,38 +153,46 @@ private struct ChatPresetEditor: View {
     @ObservedObject private var chat = AssistChat.shared
     @State var draft: ChatPreset
     let close: () -> Void
+    private enum Field { case name, prompt }
+    @FocusState private var focus: Field?
 
     var body: some View {
-        let name = draft.name.trimmingCharacters(in: .whitespacesAndNewlines)
-        let duplicate = chat.presets.contains { $0.id != draft.id && $0.name.caseInsensitiveCompare(name) == .orderedSame }
+        let issue = draft.validationError(in: chat.presets)
         VStack(alignment: .leading, spacing: 10) {
-            HStack {
+            Text("Command name").font(.headline)
+            HStack(spacing: 5) {
                 Text("/").font(.headline).foregroundStyle(.secondary)
-                TextField("Command name", text: $draft.name)
+                TextField("Command name", text: $draft.name, prompt: Text("summarize"))
+                    .labelsHidden().textFieldStyle(.roundedBorder).focused($focus, equals: .name)
+                    .onSubmit { focus = .prompt }
             }
             Text("Prompt").font(.headline)
-            TextField("Explain {selection} for {{audience}}", text: $draft.template, axis: .vertical)
-                .lineLimit(4...10).textFieldStyle(.roundedBorder)
+            TextEditor(text: $draft.template)
+                .font(.body).scrollContentBackground(.hidden)
+                .padding(6).frame(maxWidth: .infinity, minHeight: 108, idealHeight: 124, maxHeight: 180)
+                .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
+                .overlay(RoundedRectangle(cornerRadius: 6)
+                    .stroke(focus == .prompt ? Color.accentColor : Color.secondary.opacity(0.3)))
+                .focused($focus, equals: .prompt).accessibilityLabel("Prompt")
             Text("Click a placeholder below to append it. Use {{audience}} or another custom field to ask for a value each time.")
                 .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            if duplicate { Text("Choose a unique name.").foregroundStyle(.orange) }
             HStack {
-                if chat.presets.contains(where: { $0.id == draft.id }) {
-                    Button("Delete", role: .destructive) { chat.presets.removeAll { $0.id == draft.id }; close() }
-                }
+                if let issue { Text(issue).font(.callout).foregroundStyle(.secondary) }
                 Spacer()
-                Button("Cancel", action: close)
+                Button("Cancel", action: close).keyboardShortcut(.cancelAction)
                 Button("Save") {
-                    draft.name = name
-                    if let index = chat.presets.firstIndex(where: { $0.id == draft.id }) { chat.presets[index] = draft }
-                    else { chat.presets.append(draft) }
+                    var saved = draft
+                    saved.name = draft.command
+                    if let index = chat.presets.firstIndex(where: { $0.id == saved.id }) { chat.presets[index] = saved }
+                    else { chat.presets.append(saved) }
                     close()
-                }.disabled(duplicate || !name.contains(where: { $0.isLetter || $0.isNumber }) || name.contains("/")
-                           || draft.template.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }.keyboardShortcut("s", modifiers: .command).disabled(issue != nil)
             }
             Divider()
             ChatFieldList(text: $draft.template)
         }
+        .multilineTextAlignment(.leading)
+        .onAppear { focus = draft.name.isEmpty ? .name : .prompt }
     }
 }
 

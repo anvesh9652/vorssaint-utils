@@ -229,6 +229,24 @@ enum AssistToolsTests {
         suite.expect(!ChatPolicy.expired(last: now, now: now.addingTimeInterval(90000), minutes: 0), "Never expires")
         suite.expect(ChatPolicy.sends(command: true, shift: false, commandRequired: true), "Command Return sends")
         suite.expect(!ChatPolicy.sends(command: false, shift: true, commandRequired: false), "Shift Return adds line")
+        let starter = ChatPreset.load(nil)
+        suite.expect(starter == [.summary] && ChatPreset.summary.fields() == ["selection"],
+                     "Chat starts with one selection summary")
+        suite.expect(ChatPreset.load(Data("[]".utf8)).isEmpty, "Deleting the last preset survives reopening")
+        var custom = ChatPreset(name: " /digest ", template: "Summarize\n{selection}")
+        suite.expect(custom.command == "digest" && custom.validationError(in: starter) == nil,
+                     "Pasted slash commands and multiline prompts are accepted")
+        custom.name = custom.command
+        let savedPresets = ChatPreset.load(try? JSONEncoder().encode([custom]))
+        suite.expect(savedPresets == [custom] && ChatPreset.matches("/dig", in: savedPresets) == [custom]
+                     && custom.validationError(in: savedPresets) == nil, "Saved presets reopen, match and remain editable")
+        custom.name = "SUMMARIZE"
+        suite.expect(custom.validationError(in: starter) != nil, "Duplicate commands ignore case")
+        custom.name = ""
+        suite.expect(custom.validationError(in: starter) != nil, "Missing command name explains disabled save")
+        custom.name = "digest"
+        custom.template = "  \n"
+        suite.expect(custom.validationError(in: starter) != nil, "Blank prompt cannot be saved")
         let preset = ChatPreset(name: "compare", template: "{{a}} + {{b}} + {{a}}")
         suite.expect(preset.fields() == ["a", "b"], "Distinct fields in order")
         suite.expect(preset.expand(["a":"{{b}}","b":"💡"]) == "{{b}} + 💡 + {{b}}", "No recursive substitutions")
