@@ -46,7 +46,9 @@ struct AssistComposer: View {
         }.padding(.horizontal, 10).frame(height: 44)
             .background(.background, in: RoundedRectangle(cornerRadius: 12))
             .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.accentColor.opacity(0.32)))
-            .onChange(of: command.text) { _, _ in command.index = 0 }
+            .onChange(of: library.config.actions) { _, actions in
+                if let selected = command.selected { command.selected = actions.first { $0.id == selected.id } }
+            }
             .onChange(of: command.selected?.id) { _, _ in focus = UUID() }
     }
 
@@ -72,7 +74,19 @@ struct AssistComposer: View {
         if command.browsing {
             let list = matches
             if list.indices.contains(command.index) { command.select(list[command.index]) }
-        } else if let tool = command.action { run(tool) }
+        } else {
+            var current = command
+            if let selected = current.selected {
+                guard let latest = library.config.actions.first(where: { $0.id == selected.id }) else {
+                    command = AssistCommand()
+                    return
+                }
+                current.selected = latest
+            }
+            guard let tool = current.action else { return }
+            command = AssistCommand()
+            run(tool)
+        }
     }
 }
 
@@ -84,7 +98,7 @@ struct AssistMatches: View {
         let items = command.matches(library.config.ordered)
         ScrollViewReader { scroll in
             ScrollView {
-                LazyVStack(spacing: 3) {
+                VStack(spacing: 3) {
                     if items.isEmpty { Text("No matching actions").foregroundStyle(.secondary).padding() }
                     ForEach(Array(items.enumerated()), id: \.element.id) { index, tool in
                         Button { command.select(tool) } label: {
@@ -98,11 +112,14 @@ struct AssistMatches: View {
                                 .background(Color.accentColor.opacity(index == command.index ? 0.14 : 0),
                                             in: RoundedRectangle(cornerRadius: 8))
                                 .contentShape(Rectangle())
-                        }.buttonStyle(.plain).id(index).help(tool.detail)
+                        }.buttonStyle(.plain).id(tool.id).help(tool.detail)
                     }
                 }
-            }.onChange(of: command.index) { _, i in scroll.scrollTo(i) }
-                .onChange(of: command.text) { _, _ in scroll.scrollTo(0) }
+            }.onChange(of: command.index) { _, i in
+                if items.indices.contains(i) { scroll.scrollTo(items[i].id) }
+            }.onChange(of: command.text) { _, _ in
+                if let first = items.first { scroll.scrollTo(first.id, anchor: .top) }
+            }
         }
     }
 }
@@ -162,11 +179,20 @@ private struct AssistInput: NSViewRepresentable {
             self.parent = parent
             focus = parent.autoFocus ? nil : parent.focus
         }
+        func controlTextDidBeginEditing(_ notification: Notification) {
+            guard let field = notification.object as? NSTextField,
+                  let editor = field.currentEditor() as? NSTextView else { return }
+            editor.isAutomaticSpellingCorrectionEnabled = false
+            editor.isAutomaticTextReplacementEnabled = false
+        }
         func controlTextDidChange(_ notification: Notification) {
-            if let field = notification.object as? NSTextField { parent.text = field.stringValue }
+            if let field = notification.object as? NSTextField {
+                parent.text = (field.currentEditor() as? NSTextView)?.string ?? field.stringValue
+            }
         }
         func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
             guard !textView.hasMarkedText() else { return false }
+            if parent.text != textView.string { parent.text = textView.string }
             if selector == #selector(NSResponder.insertNewline(_:)) { parent.submit(); return true }
             return parent.navigation(selector)
         }

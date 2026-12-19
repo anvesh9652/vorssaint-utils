@@ -46,6 +46,8 @@ struct AssistAction: Codable, Identifiable, Equatable {
     var target = "json"
     var modelOverride: AssistModelRef?
     var fallbackToModel: Bool?
+    var freeform: Bool?
+    var conversionGuidance: String?
 }
 
 enum AssistDefaults {
@@ -240,17 +242,19 @@ extension AssistAction {
     func run(input: String, provider: AssistProvider?, keepIndentation: Bool,
              update: @escaping @MainActor (String) -> Void) async throws -> String {
         try Task.checkCancellation()
-        guard kind == .fixed || !input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        guard freeform == true || kind == .fixed || !input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             else { throw AssistSelectionError.empty }
         switch kind {
         case .spacing: return AssistSpacing.clean(input, keepIndentation: keepIndentation)
         case .fixed: return instruction
         case .convert:
-            if let local = AssistConversion.local(input, target: target) { return local }
-            guard fallbackToModel == true, let provider else {
+            if conversionGuidance == nil, let local = AssistConversion.local(input, target: target) { return local }
+            guard fallbackToModel == true else {
                 throw AssistFailure("Couldn’t convert locally. Enable model fallback for this tool to try AI. Nothing was sent.")
             }
-            let instruction = "Convert the source to valid \(target.uppercased()). Preserve every record, field and value. Return only data without Markdown fences or commentary."
+            guard let provider else { throw AssistFailure("AI fallback is enabled. Select an available model in Assist settings.") }
+            var instruction = "Convert the source to valid \(target.uppercased()). Preserve every record, field and value. Return only data without Markdown fences or commentary."
+            if let conversionGuidance { instruction += "\n" + conversionGuidance }
             let output = try await AssistClient.transform(provider, instruction: instruction, input: input, onUpdate: update)
             guard let validated = AssistConversion.validated(output, target: target) else {
                 throw AssistFailure("The model returned invalid or unsupported data. The original is unchanged.")
@@ -258,6 +262,10 @@ extension AssistAction {
             return validated
         case .transform, .regex:
             guard let provider else { throw AssistFailure("Choose a model in Settings → Assist first.") }
+            if freeform == true {
+                return try await AssistClient.complete(provider,
+                    messages: AssistClient.freeformMessages(instruction: instruction, input: input), onUpdate: update)
+            }
             return try await AssistClient.transform(provider, instruction: prompt, input: input, onUpdate: update)
         }
     }

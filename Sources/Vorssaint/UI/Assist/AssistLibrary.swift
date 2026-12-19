@@ -139,7 +139,7 @@ final class AssistLibrary: ObservableObject {
     /// Settings examples, panel actions and shortcuts use the same routing policy.
     func run(_ tool: AssistAction, input: String, keepIndentation: Bool,
              update: @escaping @MainActor (String) -> Void) async throws -> String {
-        if tool.kind == .convert, let value = await AssistConversion.convert(input, target: tool.target) {
+        if tool.kind == .convert, tool.conversionGuidance == nil, let value = await AssistConversion.convert(input, target: tool.target) {
             try Task.checkCancellation()
             return value
         }
@@ -211,6 +211,13 @@ final class AssistLibrary: ObservableObject {
            value.conflictsWithSystemShortcut(for: nil) || GlobalShortcutRole.conflict(for: value, excluding: .assist) != nil {
             throw AssistFailure("This shortcut is already in use by macOS or another feature.")
         }
+    }
+
+    func setFallback(_ enabled: Bool, for id: UUID) throws {
+        var next = config
+        guard let index = next.actions.firstIndex(where: { $0.id == id && $0.kind == .convert }) else { return }
+        next.actions[index].fallbackToModel = enabled
+        try save(next)
     }
 
     func store(_ tool: AssistAction) throws {

@@ -23,6 +23,13 @@ enum AssistProviderTests {
     }
 
     private static func promptTests(_ suite: TestSuite) {
+        for request in ["Make it longer", "Shorten it", "Why did the author disagree?", "Summarize"] {
+            let messages = AssistClient.freeformMessages(instruction: request, input: "Example")
+            suite.expect(messages.count == 1 && messages.first?.role == "user"
+                         && messages.first?.content == "Text:\nExample\n\n" + request, "No hidden task for " + request)
+        }
+        suite.expect(AssistClient.freeformMessages(instruction: "Hello", input: "").first?.content == "Hello",
+                     "Empty source sends only the request")
         let polish = AssistDefaults.polish
         for token in ["meaning", "tone", "facts", "URLs", "code", "line breaks", "{{name}}", "${value}", "{field}", "%TOKEN%"] {
             suite.expect(polish.localizedCaseInsensitiveContains(token),

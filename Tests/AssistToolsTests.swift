@@ -73,6 +73,9 @@ enum AssistToolsTests {
                          "Legacy migration keeps the default and Keychain identity")
             let second = AssistProvider(name: "Work", baseURL: "https://example.com/v1")
             config.providers = [first, second]
+            if let index = config.actions.firstIndex(where: { $0.kind == .convert }) {
+                config.actions[index].fallbackToModel = true
+            }
             config.defaultModel = fallback
             var tool = a
             let override = AssistModelRef(providerID: second.id, model: "demo")
@@ -155,6 +158,19 @@ enum AssistToolsTests {
         suite.expect(command.index == tools.count - 1, "Navigate backwards with wraparound")
         command.move(1, count: tools.count)
         suite.expect(command.index == 0, "Navigate forwards with wraparound")
+        for (query, expected) in [("plsh", "Polish writing"), ("polsih", "Polish writing"),
+                                  ("csV", "Convert to CSV"), ("jsn", "Convert to JSON"),
+                                  ("yaml conv", "Convert to YAML"), ("ctj", "Convert to JSON"),
+                                  ("smrz", "Summarize"), ("prfssnl", "Professional")] {
+            command.index = 9
+            command.text = "/" + query
+            suite.expect(command.index == 0 && command.matches(tools).first?.name == expected,
+                         "Reset selection and rank fuzzy query " + query)
+        }
+        command.text = "/zzzzzz"
+        suite.expect(command.matches(tools).isEmpty && command.action == nil, "No unrelated action for missing query")
+        let free = AssistCommand(text: "What does this mean?").action
+        suite.expect(free?.freeform == true && free?.instruction == "What does this mean?", "Freeform is separate")
         command.text = "/pOLish"
         let list = command.matches(tools)
         suite.expect(list.count == 1 && list.first?.name == "Polish writing", "Match action names case-insensitively")

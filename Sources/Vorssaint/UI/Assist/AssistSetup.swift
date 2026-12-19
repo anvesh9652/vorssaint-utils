@@ -303,8 +303,14 @@ struct AssistToolEditor: View {
                 }
                 if draft.kind == .convert {
                     Toggle("Use AI if local conversion fails", isOn: Binding(
-                        get: { draft.fallbackToModel == true }, set: { draft.fallbackToModel = $0 }))
-                    Text("Local conversion runs first. With fallback on, unsupported input is sent to the configured model.")
+                        get: { draft.fallbackToModel == true }, set: { enabled in
+                            do {
+                                try library.setFallback(enabled, for: draft.id)
+                                draft.fallbackToModel = enabled
+                                error = ""
+                            } catch let failure { error = failure.localizedDescription }
+                        }))
+                    Text("Saved immediately for existing converters. Unsupported data or extra instructions use the configured model when enabled.")
                         .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
                 if draft.kind == .regex { TextField("Regex flavor", text: $draft.target) }

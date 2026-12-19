@@ -167,6 +167,11 @@ enum AssistClient {
 
     /// Shared prompt construction is internal so it can be covered without
     /// making a request to a configured provider.
+    static func freeformMessages(instruction: String, input: String) -> [AssistMessage] {
+        let content = input.isEmpty ? instruction : "Text:\n\(input)\n\n\(instruction)"
+        return [AssistMessage(role: "user", content: content)]
+    }
+
     static func transformationMessages(instruction: String, input: String) -> [AssistMessage] {
         if input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return [
