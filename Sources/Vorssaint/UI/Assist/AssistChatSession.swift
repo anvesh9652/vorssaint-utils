@@ -20,9 +20,11 @@ final class AssistChat: ObservableObject {
         let id = UUID()
         let prompt: String
         let model: String
+        let commandLabel: String?
+        var expanded: String?
         var output = ChatOutput()
         var messages: [AssistMessage] {
-            [AssistMessage(role: "user", content: prompt), AssistMessage(role: "assistant", content: output.answer)]
+            [AssistMessage(role: "user", content: expanded ?? prompt), AssistMessage(role: "assistant", content: output.answer)]
         }
     }
 
@@ -162,17 +164,17 @@ final class AssistChat: ObservableObject {
         focus = UUID()
     }
 
-    func send() {
+    func send(custom: [String: String] = [:]) {
         let prompt = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !prompt.isEmpty, pending == nil else { return }
         let library = AssistLibrary.shared
         guard let ref = model ?? library.config.defaultModel else { error = "Choose a Chat model below."; return }
         insertion?.cancel()
-        let messages = turns.flatMap(\.messages) + [AssistMessage(role: "user", content: prompt)]
+        let command = ChatPreset.invocation(prompt, in: presets)
         let search = web
         let clipboard = NSPasteboard.general.changeCount
         let stats = UserDefaults.standard.bool(forKey: "assist.chat.stats")
-        let exchange = Exchange(prompt: prompt, model: library.config.label(ref))
+        let exchange = Exchange(prompt: prompt, model: library.config.label(ref), commandLabel: command.map { "/" + $0.preset.name })
         pending = exchange
         last = Date()
         draft = ""
@@ -180,12 +182,20 @@ final class AssistChat: ObservableObject {
         task = Task {
             do {
                 try Task.checkCancellation()
+                var completed = exchange
+                if let command {
+                    let automatic = try await values(for: command.preset, model: ref.model)
+                    try Task.checkCancellation()
+                    let expanded = command.expanded(automatic.merging(custom) { original, _ in original })
+                    completed.expanded = expanded
+                    pending?.expanded = expanded
+                }
+                let messages = turns.flatMap(\.messages) + [AssistMessage(role: "user", content: completed.expanded ?? prompt)]
                 let result = try await library.chat(messages, using: ref, web: search, stats: stats) { output in
                     guard !Task.isCancelled, self.pending?.id == exchange.id else { return }
                     self.pending?.output = output
                 }
                 try Task.checkCancellation()
-                var completed = exchange
                 completed.output = result
                 turns.append(completed)
                 if UserDefaults.standard.bool(forKey: "assist.chat.autoCopy"), clipboard == NSPasteboard.general.changeCount {

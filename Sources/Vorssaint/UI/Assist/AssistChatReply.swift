@@ -36,12 +36,13 @@ struct ChatReply: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
-            Text(verbatim: turn.prompt)
+            Text(verbatim: turn.commandLabel ?? turn.prompt)
                 .foregroundStyle(.secondary).textSelection(.enabled).lineSpacing(3)
                 .padding(.leading, 10)
                 .overlay(alignment: .leading) {
                     Capsule().fill(Color.accentColor.opacity(0.65)).frame(width: 3)
                 }
+                .help(Text(verbatim: turn.expanded ?? ""))
             if !turn.output.tools.isEmpty {
                 Label(turn.output.tools.joined(separator: " · "), systemImage: "wrench.and.screwdriver")
                     .font(.system(size: 13)).foregroundStyle(.secondary)

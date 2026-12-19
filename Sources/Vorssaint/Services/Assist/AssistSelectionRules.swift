@@ -66,6 +66,15 @@ enum AssistSelectionRules {
         case conflictingSelection
     }
 
+    // Some web views flatten block boundaries in AXSelectedText. Never pull
+    // additional words into a preset when recovering the original line breaks.
+    static func preservingLines(_ text: String, from candidate: String?) -> String {
+        guard let candidate, candidate != text,
+              candidate.filter(\.isNewline).count > text.filter(\.isNewline).count,
+              candidate.filter({ !$0.isWhitespace }) == text.filter({ !$0.isWhitespace }) else { return text }
+        return candidate
+    }
+
     static func capture(selection: String?, range: NSRange?, editable: Bool = false, value: String? = nil) -> CaptureDecision {
         if let selection, !selection.isEmpty {
             return range?.length == 0 ? .conflictingSelection : .selection(selection)

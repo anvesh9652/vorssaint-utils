@@ -21,8 +21,9 @@ struct AssistChatView: View {
     @ObservedObject private var library = AssistLibrary.shared
     @AppStorage("assist.chat.command") private var command = false
     @State private var index = 0
-    @State private var preset: ChatPreset?
-    @State private var loadingFields = false
+    private var customFields: [String] {
+        ChatPreset.invocation(chat.draft, in: chat.presets)?.customFields ?? []
+    }
     @State private var values: [String: String] = [:]
     @State private var dismissed = false
 
@@ -44,8 +45,8 @@ struct AssistChatView: View {
         VStack(spacing: 0) {
             composer.fixedSize(horizontal: false, vertical: true).measureChatHeight()
             Divider()
-            if let preset {
-                fields(preset)
+            if !customFields.isEmpty {
+                fields
             } else if !matches.isEmpty {
                 suggestions
             } else if !chat.turns.isEmpty || chat.pending != nil {
@@ -66,6 +67,7 @@ struct AssistChatView: View {
         .onChange(of: chat.draft) { _, _ in
             index = 0
             dismissed = false
+            if customFields.isEmpty { values = [:] }
         }
     }
 
@@ -104,7 +106,7 @@ struct AssistChatView: View {
                 Button { chat.stop() } label: { Image(systemName: "stop.circle.fill").font(.system(size: 23)) }.help("Stop")
             } else {
                 Button { submit() } label: { Image(systemName: "arrow.up.circle.fill").font(.system(size: 23)) }
-                    .disabled(chat.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || preset != nil)
+                    .disabled(chat.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || missingValue)
                     .help("Send")
             }
         }.font(.system(size: 15)).buttonStyle(.plain).padding(.horizontal, 18).padding(.top, 13).padding(.bottom, 7)
@@ -131,33 +133,18 @@ struct AssistChatView: View {
         }
     }
 
-    private func fields(_ item: ChatPreset) -> some View {
+    private var missingValue: Bool {
+        customFields.contains { (values[$0] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    }
+
+    private var fields: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 10) {
-                Text("/" + item.name).font(.headline)
-                Text(item.template).foregroundStyle(.secondary)
-                if loadingFields { ProgressView().controlSize(.small) }
-                ForEach(item.fields(), id: \.self) { key in
+                ForEach(customFields, id: \.self) { key in
                     TextField(key, text: Binding(get: { values[key] ?? "" }, set: { values[key] = $0 }), axis: .vertical)
-                        .lineLimit(1...5)
-                        .textFieldStyle(.roundedBorder).disabled(loadingFields)
-                }
-                HStack {
-                    Button("Cancel") { preset = nil; chat.focus = UUID() }
-                    Button("Insert prompt") { apply(item) }.keyboardShortcut(.defaultAction)
-                        .disabled(loadingFields || (item.fields().contains("selection") && (values["selection"] ?? "").isEmpty))
+                        .lineLimit(1...5).textFieldStyle(.roundedBorder)
                 }
             }.padding(16).measureChatHeight()
-            .task(id: item.id) {
-                do {
-                    let ref = chat.model ?? library.config.defaultModel
-                    let fields = try await chat.values(for: item, model: ref?.model)
-                    if !Task.isCancelled { values = fields }
-                } catch {
-                    if !Task.isCancelled { chat.error = error.localizedDescription }
-                }
-                if !Task.isCancelled { loadingFields = false }
-            }
         }
     }
 
@@ -189,7 +176,7 @@ struct AssistChatView: View {
                 Text(command ? "⌘↩ Send    ↩ New line" : "↩ Send    ⇧↩ New line").fixedSize()
                 Color.clear.frame(width: 0, height: 0)
             }
-            Button { preset = nil; chat.reset() } label: { Label("New", systemImage: "square.and.pencil") }
+            Button { values = [:]; chat.reset() } label: { Label("New", systemImage: "square.and.pencil") }
                 .fixedSize().keyboardShortcut("n").help("New Chat (⌘N)")
             Button {
                 chat.hide()
@@ -205,36 +192,26 @@ struct AssistChatView: View {
 
     private func select(_ item: ChatPreset) {
         values = [:]
-        if item.fields().isEmpty { apply(item); return }
-        loadingFields = true
         chat.error = ""
-        preset = item
-    }
-
-    private func apply(_ item: ChatPreset) {
-        chat.draft = item.expand(values)
-        values = [:]
-        chat.error = ""
-        preset = nil
+        chat.draft = "/" + item.name + " "
         chat.focus = UUID()
     }
 
     private func submit() {
         let list = matches
         if list.indices.contains(index) { select(list[index]) }
-        else if preset == nil { chat.send() }
+        else if !missingValue { chat.send(custom: values) }
     }
 
     private func handle(_ event: NSEvent) -> Bool {
         let flags = event.modifierFlags
         let key = event.keyCode
         if key == 53 {
-            if preset != nil { preset = nil }
-            else if !matches.isEmpty { dismissed = true }
+            if !matches.isEmpty { dismissed = true }
             else { chat.hide() }
             return true
         }
-        if !matches.isEmpty && preset == nil {
+        if !matches.isEmpty {
             if key == 125 || key == 126 || (flags.contains(.control) && (key == 35 || key == 45)) {
                 let count = matches.count
                 index = (index + (key == 126 || key == 35 ? -1 : 1) + count) % count

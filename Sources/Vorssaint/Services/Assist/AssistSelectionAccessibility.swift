@@ -234,6 +234,25 @@ struct AssistSelectionAccessibility {
         }
     }
 
+    func formattedSelection(_ field: AXUIElement, text: String, range: NSRange?, value: String?) -> String {
+        var result = text
+        if let range, range.length > 0 {
+            if let value {
+                result = AssistSelectionRules.preservingLines(result, from: AssistSelectionRules.substring(value, range: range))
+            }
+            var span = CFRange(location: range.location, length: range.length)
+            if let parameter = AXValueCreate(.cfRange, &span),
+               let rich = parameterized(field, kAXAttributedStringForRangeParameterizedAttribute, parameter) as? NSAttributedString {
+                result = AssistSelectionRules.preservingLines(result, from: rich.string)
+            }
+        }
+        if let marker = attribute(field, "AXSelectedTextMarkerRange"),
+           let rich = parameterized(field, "AXAttributedStringForTextMarkerRange", marker) as? NSAttributedString {
+            result = AssistSelectionRules.preservingLines(result, from: rich.string)
+        }
+        return result
+    }
+
     func selectedText(_ field: AXUIElement, range: NSRange?, value: String?) -> String? {
         selection(on: field, range: range, value: value,
                   direct: attribute(field, kAXSelectedTextAttribute) as? String)

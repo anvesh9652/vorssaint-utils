@@ -31,7 +31,7 @@ final class AssistSelectionService {
                 defer { AssistSelectionTiming.end("Read Accessibility", timing) }
                 let ax = AssistSelectionAccessibility(app: app, time: 3.0, check: work.check)
                 let focus = try ax.discover()
-                let decision = AssistSelectionRules.capture(selection: focus.selection, range: focus.range,
+                var decision = AssistSelectionRules.capture(selection: focus.selection, range: focus.range,
                                                             editable: focus.editable, value: focus.value)
                 if case .selection(let text) = decision {
                     let element = focus.windowScoped ? (focus.rawFocus ?? focus.element) : focus.element
@@ -40,6 +40,9 @@ final class AssistSelectionService {
                     ) else {
                         try ax.check()
                         throw AssistSelectionError.changed
+                    }
+                    if selectionOnly {
+                        decision = .selection(ax.formattedSelection(element, text: text, range: focus.range, value: focus.value))
                     }
                 }
                 try ax.verify(focus, unchanged: true)

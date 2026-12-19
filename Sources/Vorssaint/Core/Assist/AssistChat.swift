@@ -52,7 +52,35 @@ struct ChatPreset: Codable, Identifiable, Equatable {
         return template.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Enter a prompt to save this preset." : nil
     }
 
+    struct Invocation {
+        let preset: ChatPreset
+        let extra: String
+
+        var customFields: [String] { preset.fields().filter { ChatField(rawValue: $0) == nil } }
+
+        func expanded(_ values: [String: String]) -> String {
+            let prompt = preset.expand(values)
+            return extra.isEmpty ? prompt : prompt + "\n\n" + extra
+        }
+    }
+
+    static func invocation(_ draft: String, in presets: [Self]) -> Invocation? {
+        guard draft.first == "/" else { return nil }
+        let body = draft.dropFirst()
+        var best: Invocation?
+        for preset in presets where preset.name.count > (best?.preset.name.count ?? 0) {
+            let prefix = body.prefix(preset.name.count)
+            guard String(prefix).caseInsensitiveCompare(preset.name) == .orderedSame else { continue }
+            let tail = body.dropFirst(prefix.count)
+            guard tail.isEmpty || tail.first?.isWhitespace == true else { continue }
+            // Consume only the delimiter. Keep indentation, lists and blank lines intact.
+            best = Invocation(preset: preset, extra: String(tail.dropFirst()))
+        }
+        return best
+    }
+
     static func matches(_ draft: String, in presets: [Self]) -> [Self] {
+        if invocation(draft, in: presets) != nil { return [] }
         guard draft.first == "/", !draft.contains("\n") else { return [] }
         let ranked = AssistCommand(text: draft).matches(presets.map { AssistAction(id: $0.id, name: $0.name) })
         return ranked.compactMap { action in presets.first { $0.id == action.id } }

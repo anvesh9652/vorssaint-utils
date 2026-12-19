@@ -247,6 +247,21 @@ enum AssistToolsTests {
         custom.name = "digest"
         custom.template = "  \n"
         suite.expect(custom.validationError(in: starter) != nil, "Blank prompt cannot be saved")
+        let lines = "First\n\n• One\n• Two"
+        let summary = ChatPreset.invocation("/summarize ", in: starter)
+        suite.expect(summary?.expanded(["selection": lines]).hasSuffix(lines) == true
+                     && summary?.customFields.isEmpty == true, "Selection expands without a preview form")
+        suite.expect(ChatPreset.matches("/summarize ", in: starter).isEmpty
+                     && ChatPreset.matches("/summarize extra", in: starter).isEmpty, "Committed preset stays out of autocomplete")
+        let more = ChatPreset.invocation("/SUMMARIZE in French\n  Keep bullets", in: starter)
+        suite.expect(more?.expanded(["selection": lines]).hasSuffix(lines + "\n\nin French\n  Keep bullets") == true,
+                     "Optional context follows the expanded preset and retains indentation")
+        suite.expect(ChatPreset.invocation("/summarize", in: starter)?.extra == ""
+                     && ChatPreset.invocation("/summarized", in: starter) == nil
+                     && ChatPreset.invocation("see /summarize", in: starter) == nil, "Exact leading commands only")
+        suite.expect(AssistSelectionRules.preservingLines("First• One• Two", from: lines) == lines
+                     && AssistSelectionRules.preservingLines("First", from: lines) == "First",
+                     "Restore paragraph breaks without including unselected words")
         let preset = ChatPreset(name: "compare", template: "{{a}} + {{b}} + {{a}}")
         suite.expect(preset.fields() == ["a", "b"], "Distinct fields in order")
         suite.expect(preset.expand(["a":"{{b}}","b":"💡"]) == "{{b}} + 💡 + {{b}}", "No recursive substitutions")
