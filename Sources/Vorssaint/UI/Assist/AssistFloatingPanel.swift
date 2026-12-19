@@ -12,6 +12,8 @@ class AssistFloatingPanel: NSPanel, NSWindowDelegate {
     private var requestedHeight: CGFloat = 0
     private var automatic = false
     private var fitting = false
+    private var outsideClick: Any?
+    private var activation: NSObjectProtocol?
     override var canBecomeKey: Bool { true }
 
     func restore(_ key: String, on fallback: NSScreen, size: CGSize, minimum: CGSize, automatic: Bool) {
@@ -32,6 +34,38 @@ class AssistFloatingPanel: NSPanel, NSWindowDelegate {
         let target = AssistPanelSize.placed(topLeft: anchor, size: CGSize(width: width, height: height), within: area)
         setFrame(target, display: false)
         delegate = self
+        observeOutsideInteraction()
+    }
+
+    // Nonactivating panels leave the source app active for selection capture.
+    // Clicking back into that same app produces no activation notification.
+    private func observeOutsideInteraction() {
+        outsideClick = NSEvent.addGlobalMonitorForEvents(
+            matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]
+        ) { [weak self] event in
+            guard let self, self.isVisible, event.windowNumber != self.windowNumber,
+                  !AssistiveKeyboard.ownsCocoaPoint(NSEvent.mouseLocation) else { return }
+            self.cancelOperation(nil)
+        }
+        activation = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
+        ) { [weak self] notification in
+            guard let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+                  app.processIdentifier != ProcessInfo.processInfo.processIdentifier,
+                  app.bundleIdentifier != AssistiveKeyboard.bundleID else { return }
+            MainActor.assumeIsolated {
+                guard let self, self.isVisible else { return }
+                self.cancelOperation(nil)
+            }
+        }
+    }
+
+    override func orderOut(_ sender: Any?) {
+        if let outsideClick { NSEvent.removeMonitor(outsideClick) }
+        if let activation { NSWorkspace.shared.notificationCenter.removeObserver(activation) }
+        outsideClick = nil
+        activation = nil
+        super.orderOut(sender)
     }
 
     func windowDidMove(_ notification: Notification) {
