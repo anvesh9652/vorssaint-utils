@@ -37,6 +37,10 @@ struct ChatReply: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text(verbatim: turn.prompt).font(.system(size: 15, weight: .medium)).foregroundStyle(.secondary).textSelection(.enabled)
+            if !turn.output.tools.isEmpty {
+                Label(turn.output.tools.joined(separator: " · "), systemImage: "wrench.and.screwdriver")
+                    .font(.system(size: 13)).foregroundStyle(.secondary)
+            }
             if reasoning && !turn.output.reasoning.isEmpty {
                 DisclosureGroup(streaming && turn.output.answer.isEmpty ? "Thinking…" : "Reasoning") {
                     Text(verbatim: turn.output.reasoning).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)

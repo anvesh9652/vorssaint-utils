@@ -11,6 +11,9 @@ struct AssistChatSettings: View {
     @AppStorage("assist.chat.command") private var command = false
     @AppStorage("assist.chat.stats") private var stats = false
     @AppStorage("assist.chat.reasoning") private var reasoning = true
+    @AppStorage("assist.chat.system") private var system = ""
+    @AppStorage("assist.chat.tools") private var tools = false
+    @AppStorage("assist.chat.autoCopy") private var autoCopy = false
     @State private var editing: ChatPreset?
 
     var body: some View {
@@ -45,9 +48,30 @@ struct AssistChatSettings: View {
                     Text("⌘ Return").tag(true)
                 }
                 Toggle("Show reasoning when available", isOn: $reasoning)
+                Toggle("Auto-copy completed replies", isOn: $autoCopy)
+                    .help("Skips copying if you changed the clipboard while waiting.")
                 Toggle("Show tokens per second", isOn: $stats)
                 Text("Rates include wait time. ≈ indicates estimated tokens when the provider omits usage.")
                     .font(.caption).foregroundStyle(.secondary)
+            }
+            Section("System prompt") {
+                TextField("Optional instructions for new chats", text: $system, axis: .vertical)
+                    .lineLimit(3...10).textFieldStyle(.roundedBorder)
+                Text("Resolved on the first send of a new chat. Leave blank for ordinary conversation.")
+                    .foregroundStyle(.secondary)
+                ChatFieldList(text: $system)
+                if system.contains("{selection}") || system.contains("{clipboard}") {
+                    Label("This sends private text with the conversation, including when you switch providers.",
+                          systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+                }
+            }
+            Section("Tool calling") {
+                Toggle("Let the model use tools", isOn: $tools)
+                Text("Requires a model that supports function calls. Web requests may incur provider charges. The + menu can still request a single web search.")
+                    .foregroundStyle(.secondary)
+                ForEach(ChatTool.allCases, id: \.self) { tool in
+                    ChatToolToggle(tool: tool).disabled(!tools)
+                }
             }
             Section("Chat commands") {
                 Text("Type / in Chat to insert a prompt. Use {{topic}} for a field, {{date}} or {{time}} for local values. Review the draft before sending.")
@@ -83,6 +107,7 @@ private struct ChatPresetEditor: View {
         VStack(alignment: .leading) {
             TextField("Command name without /", text: $draft.name)
             TextField("Prompt with optional {{fields}}", text: $draft.template, axis: .vertical).lineLimit(3...10)
+            ChatFieldList(text: $draft.template)
             if duplicate { Text("Choose a unique name.").foregroundStyle(.orange) }
             HStack {
                 if chat.presets.contains(where: { $0.id == draft.id }) {
@@ -98,6 +123,51 @@ private struct ChatPresetEditor: View {
                 }.disabled(duplicate || !name.contains(where: { $0.isLetter || $0.isNumber }) || name.contains("/")
                            || draft.template.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
+        }
+    }
+}
+
+private struct ChatToolToggle: View {
+    let tool: ChatTool
+    @AppStorage private var enabled: Bool
+
+    init(tool: ChatTool) {
+        self.tool = tool
+        _enabled = AppStorage(wrappedValue: tool.local, tool.key)
+    }
+
+    var body: some View {
+        Toggle(isOn: $enabled) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(tool.title)
+                Text(tool.detail).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+}
+
+private struct ChatFieldList: View {
+    @Binding var text: String
+    @State private var open = false
+
+    var body: some View {
+        DisclosureGroup("Insert a placeholder", isExpanded: $open) {
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(ChatField.allCases, id: \.self) { field in
+                    Button {
+                        if let end = text.last, !end.isWhitespace { text += " " }
+                        text += field.token
+                    } label: {
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Text(field.token).font(.system(size: 13, weight: .medium, design: .monospaced))
+                                .foregroundStyle(Color.accentColor).frame(width: 110, alignment: .leading)
+                            Text(field.detail).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                            Spacer()
+                            Image(systemName: "plus").foregroundStyle(.secondary)
+                        }.contentShape(Rectangle())
+                    }.buttonStyle(.plain)
+                }
+            }.padding(.vertical, 6)
         }
     }
 }

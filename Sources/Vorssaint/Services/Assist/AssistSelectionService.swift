@@ -22,7 +22,7 @@ struct AssistCapture {
 final class AssistSelectionService {
     private static let accessibilityQueue = DispatchQueue(label: "Vorssaint.Assist.Text", qos: .userInitiated)
 
-    func capture(app: NSRunningApplication) async throws -> AssistCapture? {
+    func capture(app: NSRunningApplication, selectionOnly: Bool = false) async throws -> AssistCapture? {
         let timing = AssistSelectionTiming.begin("Capture")
         defer { AssistSelectionTiming.end("Capture", timing) }
         let discovery: (AssistSelectionFocus, AssistSelectionRules.CaptureDecision) =
@@ -51,6 +51,7 @@ final class AssistSelectionService {
         case .selection(let text):
             return AssistCapture(text: text, wholeField: false, app: app, focus: focus)
         case .field(let text):
+            if selectionOnly { return nil }
             return AssistCapture(text: text, wholeField: true, app: app, focus: focus)
         case .noSelection:
             if focus.range == nil || !focus.editable { throw AssistSelectionError.unsupported }
@@ -58,6 +59,7 @@ final class AssistSelectionService {
         case .conflictingSelection:
             throw AssistSelectionError.changed
         case .copy:
+            if selectionOnly { throw AssistSelectionError.unsupported }
             return try await Self.performOnClipboard(timeout: 1.6, requiresRestore: true) { work, clipboard in
                 let timing = AssistSelectionTiming.begin("Capture by Copy")
                 defer { AssistSelectionTiming.end("Capture by Copy", timing) }

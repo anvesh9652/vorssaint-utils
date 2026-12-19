@@ -22,6 +22,7 @@ struct AssistChatView: View {
     @AppStorage("assist.chat.command") private var command = false
     @State private var index = 0
     @State private var preset: ChatPreset?
+    @State private var loadingFields = false
     @State private var values: [String: String] = [:]
     @State private var dismissed = false
 
@@ -66,8 +67,14 @@ struct AssistChatView: View {
                 Button("Browse commands") { chat.draft = "/"; dismissed = false; chat.focus = UUID() }.disabled(!chat.draft.isEmpty)
                 Toggle("Web search for next send", isOn: $chat.web)
                 Divider()
-                Button("Insert local date and time") { insert(Date().formatted()) }
-                Button("Insert clipboard text") { insert(NSPasteboard.general.string(forType: .string) ?? "") }
+                Button("Insert local date and time") { chat.insert(.datetime) }
+                Button("Insert clipboard text") { chat.insert(.clipboard) }
+                Button("Insert selected text") { chat.insert(.selection) }
+                Menu("Insert placeholder value") {
+                    ForEach(ChatField.allCases, id: \.self) { field in
+                        Button(field.token + "   " + field.detail) { chat.insert(field) }
+                    }
+                }
             } label: {
                 Image(systemName: chat.web ? "globe" : "plus.circle").font(.system(size: 19))
                     .foregroundStyle(chat.web ? Color.accentColor : Color.secondary)
@@ -120,15 +127,28 @@ struct AssistChatView: View {
             VStack(alignment: .leading, spacing: 10) {
                 Text("/" + item.name).font(.headline)
                 Text(item.template).foregroundStyle(.secondary)
+                if loadingFields { ProgressView().controlSize(.small) }
                 ForEach(item.fields(), id: \.self) { key in
-                    TextField(key, text: Binding(get: { values[key] ?? "" }, set: { values[key] = $0 }))
-                        .textFieldStyle(.roundedBorder)
+                    TextField(key, text: Binding(get: { values[key] ?? "" }, set: { values[key] = $0 }), axis: .vertical)
+                        .lineLimit(1...5)
+                        .textFieldStyle(.roundedBorder).disabled(loadingFields)
                 }
                 HStack {
                     Button("Cancel") { preset = nil; chat.focus = UUID() }
                     Button("Insert prompt") { apply(item) }.keyboardShortcut(.defaultAction)
+                        .disabled(loadingFields || (item.fields().contains("selection") && (values["selection"] ?? "").isEmpty))
                 }
             }.padding(16).measureChatHeight()
+            .task(id: item.id) {
+                do {
+                    let ref = chat.model ?? library.config.defaultModel
+                    let fields = try await chat.values(for: item, model: ref?.model)
+                    if !Task.isCancelled { values = fields }
+                } catch {
+                    if !Task.isCancelled { chat.error = error.localizedDescription }
+                }
+                if !Task.isCancelled { loadingFields = false }
+            }
         }
     }
 
@@ -173,21 +193,18 @@ struct AssistChatView: View {
             .overlay(alignment: .top) { Divider() }
     }
 
-    private func insert(_ text: String) {
-        chat.draft += text
-        chat.focus = UUID()
-    }
-
     private func select(_ item: ChatPreset) {
         values = [:]
         if item.fields().isEmpty { apply(item); return }
-        values["date"] = Date().formatted(date: .abbreviated, time: .omitted)
-        values["time"] = Date().formatted(date: .omitted, time: .shortened)
+        loadingFields = true
+        chat.error = ""
         preset = item
     }
 
     private func apply(_ item: ChatPreset) {
         chat.draft = item.expand(values)
+        values = [:]
+        chat.error = ""
         preset = nil
         chat.focus = UUID()
     }

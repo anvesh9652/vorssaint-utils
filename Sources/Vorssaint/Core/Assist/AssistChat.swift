@@ -21,13 +21,16 @@ struct ChatPreset: Codable, Identifiable, Equatable {
     }
 
     private var slots: [Range<String.Index>] {
-        template.ranges(of: #/\{\{[^{}\n]+\}\}/#)
+        template.ranges(of: #/\{\{[^{}\n]+\}\}|\{[a-z]+\}/#).filter { range in
+            let token = template[range]
+            return token.hasPrefix("{{") || ChatField(rawValue: String(token.dropFirst().dropLast())) != nil
+        }
     }
 
     func fields() -> [String] {
         var names = [String]()
         for range in slots {
-            let key = String(template[range].dropFirst(2).dropLast(2))
+            let key = template[range].trimmingCharacters(in: CharacterSet(charactersIn: "{}"))
             if !names.contains(key) { names.append(key) }
         }
         return names
@@ -37,7 +40,7 @@ struct ChatPreset: Codable, Identifiable, Equatable {
         var result = ""
         var start = template.startIndex
         for range in slots {
-            let key = String(template[range].dropFirst(2).dropLast(2))
+            let key = template[range].trimmingCharacters(in: CharacterSet(charactersIn: "{}"))
             result += template[start..<range.lowerBound] + (values[key] ?? String(template[range]))
             start = range.upperBound
         }
@@ -57,6 +60,7 @@ enum ChatPolicy {
 }
 
 struct ChatOutput: Equatable {
+    var tools = [String]()
     var answer = ""
     var reasoning = ""
     var searchVerified: Bool?

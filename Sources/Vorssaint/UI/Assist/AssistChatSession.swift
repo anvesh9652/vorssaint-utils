@@ -47,6 +47,53 @@ final class AssistChat: ObservableObject {
     private var task: Task<Void, Never>?
     private var last: Date?
     private var panel: ChatWindow?
+    private var origin: NSRunningApplication?
+    private var systemPrompt: String?
+    private var insertion: Task<Void, Never>?
+
+    func values(for template: ChatPreset, model: String?) async throws -> [String: String] {
+        let now = Date()
+        var values = [String: String]()
+        for name in template.fields() {
+            guard let field = ChatField(rawValue: name) else { continue }
+            switch field {
+            case .app: values[name] = origin?.localizedName ?? "Unknown app"
+            case .model:
+                guard let model else { throw AssistFailure("Choose a model first.") }
+                values[name] = model
+            case .clipboard:
+                values[name] = String((NSPasteboard.general.string(forType: .string) ?? "").prefix(4000))
+            case .selection:
+                guard let origin, origin.processIdentifier != ProcessInfo.processInfo.processIdentifier else {
+                    throw AssistFailure("Highlight text in another app and open Chat with its shortcut.")
+                }
+                guard await Permissions.shared.verifyAccessibility() else { throw AssistSelectionError.permission }
+                let capture = try await AssistSelectionService().capture(app: origin, selectionOnly: true)
+                guard let capture, !capture.wholeField else { throw AssistFailure("Highlight text first. No selection was found.") }
+                values[name] = capture.text
+            default: values[name] = field.value(at: now)
+            }
+        }
+        return values
+    }
+
+    func insert(_ field: ChatField) {
+        insertion?.cancel()
+        error = ""
+        insertion = Task {
+            do {
+                let preset = ChatPreset(name: "", template: field.token)
+                let selected = model ?? AssistLibrary.shared.config.defaultModel
+                let fields = try await values(for: preset, model: selected?.model)
+                try Task.checkCancellation()
+                guard pending == nil else { return }
+                draft += fields[field.rawValue] ?? ""
+                focus = UUID()
+            } catch let failure {
+                if !Task.isCancelled { error = failure.localizedDescription }
+            }
+        }
+    }
 
     private init() {
         let defaults = UserDefaults.standard
@@ -63,6 +110,7 @@ final class AssistChat: ObservableObject {
         guard AppFeature.assist.isAvailable, let frame = (NSScreen.withMouse ?? NSScreen.main)?.visibleFrame else { return }
         let minutes = UserDefaults.standard.object(forKey: "assist.chat.minutes") as? Int ?? 30
         if ChatPolicy.expired(last: last, now: Date(), minutes: minutes) { reset() }
+        origin = NSWorkspace.shared.frontmostApplication
         AssistLibrary.shared.discover()
         let window = ChatWindow(contentRect: .zero, styleMask: [.nonactivatingPanel, .borderless, .resizable],
                                 backing: .buffered, defer: false)
@@ -107,11 +155,14 @@ final class AssistChat: ObservableObject {
     }
 
     func hide() {
+        insertion?.cancel()
         panel?.orderOut(nil)
         panel = nil
     }
 
     func reset() {
+        insertion?.cancel()
+        systemPrompt = nil
         task?.cancel()
         task = nil
         turns = []
@@ -137,8 +188,11 @@ final class AssistChat: ObservableObject {
         guard !prompt.isEmpty, pending == nil else { return }
         let library = AssistLibrary.shared
         guard let ref = model ?? library.config.defaultModel else { error = "Choose a Chat model below."; return }
-        let messages = turns.flatMap(\.messages) + [AssistMessage(role: "user", content: prompt)]
+        insertion?.cancel()
+        let history = turns.flatMap(\.messages) + [AssistMessage(role: "user", content: prompt)]
         let search = web
+        let system = ChatPreset(name: "", template: UserDefaults.standard.string(forKey: "assist.chat.system") ?? "")
+        let clipboard = NSPasteboard.general.changeCount
         let stats = UserDefaults.standard.bool(forKey: "assist.chat.stats")
         let exchange = Exchange(prompt: prompt, model: library.config.label(ref))
         pending = exchange
@@ -147,6 +201,11 @@ final class AssistChat: ObservableObject {
         error = ""
         task = Task {
             do {
+                let context: String
+                if let systemPrompt { context = systemPrompt }
+                else { context = system.expand(try await values(for: system, model: ref.model)) }
+                try Task.checkCancellation()
+                let messages = context.isEmpty ? history : [AssistMessage(role: "system", content: context)] + history
                 let result = try await library.chat(messages, using: ref, web: search, stats: stats) { output in
                     guard !Task.isCancelled, self.pending?.id == exchange.id else { return }
                     self.pending?.output = output
@@ -155,6 +214,10 @@ final class AssistChat: ObservableObject {
                 var completed = exchange
                 completed.output = result
                 turns.append(completed)
+                systemPrompt = context
+                if UserDefaults.standard.bool(forKey: "assist.chat.autoCopy"), clipboard == NSPasteboard.general.changeCount {
+                    ChatCopy.copy(result.answer)
+                }
                 last = Date()
                 web = false
             } catch let failure {

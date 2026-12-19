@@ -373,15 +373,43 @@ private extension AssistMessage {
     }
 }
 
+struct ChatCall: Codable, Equatable {
+    struct Function: Codable, Equatable {
+        var name: String?
+        var arguments: String?
+    }
+    var index: Int?
+    var id: String?
+    var type: String?
+    var function: Function?
+
+    static func merge(_ fragments: [Self], into calls: inout [Int: Self]) throws {
+        for fragment in fragments {
+            let index = fragment.index ?? 0
+            guard (0..<5).contains(index) else { throw AssistFailure("Too many tool calls.") }
+            var call = calls[index] ?? Self(type: "function", function: Function())
+            call.id = fragment.id ?? call.id
+            if let name = fragment.function?.name { call.function?.name = name }
+            let text = (call.function?.arguments ?? "") + (fragment.function?.arguments ?? "")
+            guard text.utf8.count <= 8192 else { throw AssistProviderError.invalidResponse }
+            call.function?.arguments = text
+            calls[index] = call
+        }
+    }
+}
+
 private struct ProviderMessage: Encodable {
     let role: String
     let content: String
+    var tool_calls: [ChatCall]? = nil
+    var tool_call_id: String? = nil
 }
 
 private struct CompletionRequest: Encodable {
     let model: String
     let messages: [ProviderMessage]
     let stream: Bool
+    var tools: [ChatTool.Schema]? = nil
     var web_search_options: [String: String]? = nil
     var stream_options: [String: Bool]? = nil
 }
@@ -404,6 +432,7 @@ private struct ChatCompletionChunk: Decodable {
     struct Choice: Decodable {
         struct Delta: Decodable {
             let content: String?
+            let tool_calls: [ChatCall]?
             let reasoning_content: String?
             let reasoning: String?
         }
@@ -481,6 +510,7 @@ struct AssistSSEUpdate: Equatable {
     var content: String?
     var done = false
     var finished = false
+    var calls: [ChatCall] = []
     var reasoning: String?
     var tokens: Int?
 }
@@ -517,6 +547,10 @@ private func checkAssistFinish(_ reason: String?) throws {
 }
 
 func parseSSEEvent(_ event: Data) throws -> AssistSSEUpdate {
+    try parseSSEEvent(event, allowTools: false)
+}
+
+func parseSSEEvent(_ event: Data, allowTools: Bool) throws -> AssistSSEUpdate {
     let text = String(decoding: event, as: UTF8.self)
         .replacingOccurrences(of: "\r\n", with: "\n")
         .replacingOccurrences(of: "\r", with: "\n")
@@ -539,10 +573,11 @@ func parseSSEEvent(_ event: Data) throws -> AssistSSEUpdate {
         guard object["error"] == nil else { throw AssistProviderError.streamError }
         let chunk = try JSONDecoder().decode(ChatCompletionChunk.self, from: payload)
         let choice = chunk.choices?.first(where: { ($0.index ?? 0) == 0 })
-        try checkAssistFinish(choice?.finish_reason)
+        if !allowTools || choice?.finish_reason != "tool_calls" { try checkAssistFinish(choice?.finish_reason) }
         return AssistSSEUpdate(
             content: choice?.delta?.content,
             finished: choice?.finish_reason != nil,
+            calls: choice?.delta?.tool_calls ?? [],
             reasoning: choice?.delta?.reasoning_content ?? choice?.delta?.reasoning,
             tokens: (object["usage"] as? [String: Any])?["completion_tokens"] as? Int
         )
@@ -556,10 +591,18 @@ func parseSSEEvent(_ event: Data) throws -> AssistSSEUpdate {
 extension AssistClient {
     /// Plain conversational turns only. Keep reasoning and performance metadata off the wire on follow-ups.
     static func chat(_ provider: AssistProvider, messages: [AssistMessage], web: Bool, stats: Bool,
-                     update: @escaping @MainActor (ChatOutput) -> Void) async throws -> ChatOutput {
+                     tools: [ChatTool] = [], update: @escaping @MainActor (ChatOutput) -> Void) async throws -> ChatOutput {
         try validate(provider)
+        return try await round(provider, wire: messages.map(\.providerMessage), prompt: messages.last?.content ?? "",
+                               web: web, stats: stats, tools: web ? [] : tools, update: update)
+    }
+
+    private static func round(_ provider: AssistProvider, wire: [ProviderMessage], prompt: String,
+                              web: Bool, stats: Bool, tools: [ChatTool],
+                              update: @escaping @MainActor (ChatOutput) -> Void) async throws -> ChatOutput {
         try Task.checkCancellation()
-        let body = CompletionRequest(model: provider.model, messages: messages.map(\.providerMessage), stream: !web,
+        let body = CompletionRequest(model: provider.model, messages: wire, stream: !web,
+                                     tools: tools.isEmpty ? nil : tools.map(\.schema),
                                      web_search_options: web ? [:] : nil,
                                      stream_options: stats && !web ? ["include_usage": true] : nil)
         let request = try makeRequest(provider, path: "chat/completions", method: "POST", stream: !web, body: body)
@@ -572,6 +615,10 @@ extension AssistClient {
             try Task.checkCancellation()
             let object = try JSONSerialization.jsonObject(with: data) as? [String: Any]
             let message = (object?["choices"] as? [[String: Any]])?.first?["message"] as? [String: Any]
+            if !tools.isEmpty, let rawCalls = message?["tool_calls"] as? [[String: Any]], !rawCalls.isEmpty {
+                let calls = try JSONDecoder().decode([ChatCall].self, from: JSONSerialization.data(withJSONObject: rawCalls))
+                return try await execute(calls, allowed: tools, provider: provider, wire: wire, prompt: prompt, stats: stats, update: update)
+            }
             let thinking = message?["reasoning_content"] as? String ?? message?["reasoning"] as? String ?? ""
             var result = ChatOutput.split(try decodeCompletion(data), reasoning: thinking)
             if web {
@@ -592,12 +639,14 @@ extension AssistClient {
             return result
         }
         var parser = AssistSSEParser()
+        var calls = [Int: ChatCall]()
         var raw = "", thinking = ""
         var tokens: Int?
         var done = false, finished = false
         var last: TimeInterval = 0
         func consume(_ data: Data) throws {
-            let delta = try parseSSEEvent(data)
+            let delta = try parseSSEEvent(data, allowTools: !tools.isEmpty)
+            try ChatCall.merge(delta.calls, into: &calls)
             raw += delta.content ?? ""
             thinking += delta.reasoning ?? ""
             tokens = delta.tokens ?? tokens
@@ -619,12 +668,59 @@ extension AssistClient {
         for event in parser.finish() { try consume(event) }
         try Task.checkCancellation()
         guard finished || done else { throw AssistProviderError.streamInterrupted }
+        if !calls.isEmpty {
+            return try await execute(calls.keys.sorted().compactMap { calls[$0] }, allowed: tools, provider: provider,
+                                     wire: wire, prompt: prompt, stats: stats, update: update)
+        }
         var result = ChatOutput.split(raw, reasoning: thinking)
         guard !result.answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw AssistProviderError.emptyResponse
         }
         result.seconds = ProcessInfo.processInfo.systemUptime - started
         result.tokens = tokens
+        return result
+    }
+
+    // Only the first round can request tools. A retrieved page cannot trigger more requests.
+    private static func execute(_ calls: [ChatCall], allowed: [ChatTool], provider: AssistProvider,
+                                wire: [ProviderMessage], prompt: String, stats: Bool,
+                                update: @escaping @MainActor (ChatOutput) -> Void) async throws -> ChatOutput {
+        guard calls.count <= 5, Set(calls.compactMap(\.id)).count == calls.count else {
+            throw AssistProviderError.invalidResponse
+        }
+        var messages = wire + [ProviderMessage(role: "assistant", content: "", tool_calls: calls)]
+        var names = [String]()
+        var verified: Bool?
+        for call in calls {
+            try Task.checkCancellation()
+            guard let tool = allowed.first(where: { $0.rawValue == call.function?.name }),
+                  let raw = call.function?.arguments, raw.utf8.count <= 8192,
+                  let args = try? JSONDecoder().decode(ChatTool.Arguments.self, from: Data(raw.utf8)) else {
+                throw AssistFailure("The model requested an unavailable tool or invalid arguments.")
+            }
+            names.append(tool.title)
+            await update(ChatOutput(tools: names))
+            let value: String
+            switch tool {
+            case .web_search:
+                guard let query = args.query, !query.isEmpty, query.count <= 500 else { throw AssistProviderError.invalidResponse }
+                let search = try await chat(provider, messages: [.init(role: "user", content: query)],
+                                            web: true, stats: false) { _ in }
+                verified = (verified ?? true) && search.searchVerified == true
+                value = String(search.answer.prefix(16000))
+            case .read_link: value = try ChatLinks.read(args.url ?? "", prompt: prompt)
+            default: value = try tool.evaluate(args)
+            }
+            messages.append(ProviderMessage(role: "tool", content: value, tool_call_id: call.id))
+        }
+        let used = names
+        var result = try await round(provider, wire: messages, prompt: prompt, web: false, stats: stats, tools: []) { partial in
+            var progress = partial
+            progress.tools = used
+            update(progress)
+        }
+        result.tools = used
+        result.searchVerified = verified
         return result
     }
 }

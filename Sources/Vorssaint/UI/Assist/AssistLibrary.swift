@@ -204,7 +204,8 @@ final class AssistLibrary: ObservableObject {
             throw AssistFailure("Chat model unavailable. Choose another active model.")
         }
         do {
-            return try await AssistClient.chat(provider, messages: messages, web: web, stats: stats, update: update)
+            return try await AssistClient.chat(provider, messages: messages, web: web, stats: stats,
+                                               tools: ChatTool.enabled(), update: update)
         } catch let error as AssistProviderError {
             if error.denied && config.provider(ref.providerID)?.keyID == provider.keyID {
                 invalidate(ref.providerID)
