@@ -114,6 +114,32 @@ struct ChatPreset: Codable, Identifiable, Equatable {
     }
 }
 
+/// The transcript may show a short command label. Model context always uses
+/// the original expansion, even if the selection or preset changes later.
+struct ChatExchange: Identifiable {
+    let id = UUID()
+    let prompt: String
+    let model: String
+    let commandLabel: String?
+    var expanded: String?
+    var output = ChatOutput()
+
+    private var userMessage: AssistMessage {
+        AssistMessage(role: "user", content: expanded ?? prompt)
+    }
+
+    func requestMessages(after history: [Self]) -> [AssistMessage] {
+        var messages: [AssistMessage] = []
+        messages.reserveCapacity(history.count * 2 + 1)
+        for turn in history {
+            messages.append(turn.userMessage)
+            messages.append(AssistMessage(role: "assistant", content: turn.output.answer))
+        }
+        messages.append(userMessage)
+        return messages
+    }
+}
+
 enum ChatPolicy {
     static func expired(last: Date?, now: Date, minutes: Int) -> Bool {
         guard let last, minutes > 0 else { return false }

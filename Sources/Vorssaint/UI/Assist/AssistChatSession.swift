@@ -16,17 +16,7 @@ final class AssistChat: ObservableObject {
     static var shortcut: String { UserDefaults.standard.string(forKey: shortcutKey) ?? standardKey }
     static var keyEnabled: Bool { UserDefaults.standard.object(forKey: "assist.chat.enabled") as? Bool ?? true }
 
-    struct Exchange: Identifiable {
-        let id = UUID()
-        let prompt: String
-        let model: String
-        let commandLabel: String?
-        var expanded: String?
-        var output = ChatOutput()
-        var messages: [AssistMessage] {
-            [AssistMessage(role: "user", content: expanded ?? prompt), AssistMessage(role: "assistant", content: output.answer)]
-        }
-    }
+    typealias Exchange = ChatExchange
 
     @Published var settings = false
     @Published var keyFailed = false
@@ -190,7 +180,7 @@ final class AssistChat: ObservableObject {
                     completed.expanded = expanded
                     pending?.expanded = expanded
                 }
-                let messages = turns.flatMap(\.messages) + [AssistMessage(role: "user", content: completed.expanded ?? prompt)]
+                let messages = completed.requestMessages(after: turns)
                 let result = try await library.chat(messages, using: ref, web: search, stats: stats) { output in
                     guard !Task.isCancelled, self.pending?.id == exchange.id else { return }
                     self.pending?.output = output

@@ -7,6 +7,7 @@ enum AssistProviderTests {
     static func run(_ suite: TestSuite) {
         defaultActionTests(suite)
         promptTests(suite)
+        chatContextTests(suite)
         providerValidationTests(suite)
         requestPolicyTests(suite)
         streamParserTests(suite)
@@ -20,6 +21,26 @@ enum AssistProviderTests {
         suite.expect(actions.first?.instruction == AssistDefaults.polish, "Polish is ready to pin")
         suite.expect(actions.allSatisfy { $0.mode == .preview && $0.shortcut == nil }, "No automatic edits or shortcuts")
         suite.expect(actions.filter(\.pinned).count == 4, "Compact pinned set")
+    }
+
+    private static func chatContextTests(_ suite: TestSuite) {
+        let first = ChatExchange(prompt: "Use euros.", model: "A", commandLabel: nil,
+                                 output: ChatOutput(answer: "Understood.", reasoning: "private"))
+        let second = ChatExchange(prompt: "/summarize briefly", model: "A", commandLabel: "/summarize",
+                                  expanded: "Summarize:\nBudget: €80\n\nbriefly",
+                                  output: ChatOutput(answer: "€80 available."))
+        let next = ChatExchange(prompt: "Half of that?", model: "B", commandLabel: nil)
+        let request = next.requestMessages(after: [first, second])
+        suite.expect(request.map(\.role) == ["user", "assistant", "user", "assistant", "user"],
+                     "Follow-ups preserve both sides in order across model changes")
+        suite.expect(request.map(AssistClient.providerMessageContent) == [
+            "Use euros.", "Understood.", "Summarize:\nBudget: €80\n\nbriefly", "€80 available.", "Half of that?"
+        ], "Replay the expanded preset, prior answers and current prompt exactly once without reasoning")
+        let long = second.requestMessages(after: Array(repeating: first, count: 100))
+        suite.expect(long.count == 201 && long.first?.content == first.prompt && long.last?.content == second.expanded,
+                     "No rolling cutoff, including when the follow-up is a preset")
+        suite.expect(next.requestMessages(after: []).map(\.content) == [next.prompt],
+                     "New chats send no prior context")
     }
 
     private static func promptTests(_ suite: TestSuite) {
