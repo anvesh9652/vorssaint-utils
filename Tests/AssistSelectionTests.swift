@@ -12,6 +12,24 @@ func runAssistSelectionTests(_ suite: TestSuite) {
                  "Recognize rebranded Chromium frameworks")
     suite.expect(!AssistSelectionRules.chromiumFramework("Sparkle.framework", hasSwiftShader: { false }),
                  "Avoid Chromium retries for native apps")
+    let flat = "Fixed and installed.• Preview appears.• Extra text stays separate.All tests passed."
+    let layout = "Fixed and installed.\n\n• Preview appears.\n• Extra text stays separate.\n\nAll tests passed."
+    suite.expect(AssistSelectionRules.needsLayoutCopy(flat) && !AssistSelectionRules.needsLayoutCopy(layout),
+                 "Only flattened lists require layout recovery")
+    suite.expect(AssistSelectionRules.selectionLayout(flat, copied: layout) == layout,
+                 "Recover intro, list and closing paragraph from Copy")
+    suite.expect(AssistSelectionRules.selectionLayout(flat, copied: layout.replacingOccurrences(of: "• ", with: "")) == layout,
+                 "Restore list markers omitted by a browser's plain-text Copy")
+    let splitList = "Fixed and installed.\n• Preview appears.\n• Extra text stays separate.All tests passed."
+    suite.expect(AssistSelectionRules.selectionLayout(flat, copied: nil) == splitList,
+                 "Keep explicit bullet boundaries even without Copy")
+    suite.expect(AssistSelectionRules.selectionLayout(flat, copied: "Unselected\n" + layout) == splitList,
+                 "Never pull unselected words into Chat")
+    suite.expect(AssistSelectionRules.selectionLayout("A • B", copied: nil) == "A • B",
+                 "Do not guess list structure from a single separator")
+    let code = "func f() {\n    print(42)\n}\n"
+    suite.expect(AssistSelectionRules.selectionLayout("func f() {print(42)}", copied: code) == code,
+                 "Keep indentation and trailing line breaks")
     let paragraphs = "Alpha beta\nGamma"
     let indexed = "Alpha betaGamma"
     suite.expect(AssistSelectionRules.indexedText(paragraphs) { $0 == 15 ? indexed : nil } == indexed,

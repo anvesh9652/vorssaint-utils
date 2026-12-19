@@ -41,8 +41,9 @@ final class AssistSelectionService {
                         try ax.check()
                         throw AssistSelectionError.changed
                     }
-                    if selectionOnly {
-                        decision = .selection(ax.formattedSelection(element, text: text, range: focus.range, value: focus.value))
+                    if selectionOnly || !focus.editable {
+                        decision = .selection(ax.formattedSelection(element, text: text, range: focus.range ?? ax.range(element),
+                                                                     value: focus.value))
                     }
                 }
                 try ax.verify(focus, unchanged: true)
@@ -52,7 +53,26 @@ final class AssistSelectionService {
         let (focus, decision) = discovery
         switch decision {
         case .selection(let text):
-            return AssistCapture(text: text, wholeField: false, app: app, focus: focus)
+            var result = text
+            if (selectionOnly || (!focus.editable && text.contains("•"))), AssistSelectionRules.needsLayoutCopy(text) {
+                let copied: String?
+                do {
+                    copied = try await Self.performOnClipboard(timeout: 1.2, requiresRestore: true) { work, clipboard in
+                        let ax = AssistSelectionAccessibility(app: app, time: 1.15, check: work.check)
+                        try ax.verify(focus, unchanged: true)
+                        // Optional formatting must not prevent capture if the
+                        // current clipboard cannot be safely preserved.
+                        do { try clipboard.save(check: ax.check) }
+                        catch AssistSelectionError.clipboard { return nil }
+                        return try Self.copy(ax, focus: focus, expectedRange: focus.range, work: work, clipboard: clipboard)
+                    }
+                } catch AssistSelectionError.unsupported, AssistSelectionError.timedOut {
+                    copied = nil
+                }
+                try Task.checkCancellation()
+                result = AssistSelectionRules.selectionLayout(text, copied: copied)
+            }
+            return AssistCapture(text: result, wholeField: false, app: app, focus: focus)
         case .field(let text):
             if selectionOnly { return nil }
             return AssistCapture(text: text, wholeField: true, app: app, focus: focus)

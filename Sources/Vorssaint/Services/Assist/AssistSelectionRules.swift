@@ -75,6 +75,40 @@ enum AssistSelectionRules {
         return candidate
     }
 
+    static func needsLayoutCopy(_ text: String) -> Bool {
+        if text.contains("•") && text.range(of: #"\S[ \t]*•[ \t]+"#, options: .regularExpression) != nil { return true }
+        return !text.contains(where: \.isNewline) && text.utf8.count >= 64
+    }
+
+    /// Chromium can put list markers in AXSelectedText but omit them from
+    /// plain Copy. Reinsert only markers anchored at matching line starts.
+    static func selectionLayout(_ text: String, copied: String?) -> String {
+        if let copied, copied.contains(where: \.isNewline) {
+            let restored = preservingLines(text, from: copied)
+            if restored != text { return restored }
+            if text.contains("•"), !copied.contains("•") {
+                var remaining = text.filter { !$0.isWhitespace }[...]
+                var lines = [String]()
+                for row in copied.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline) {
+                    let content = row.filter { !$0.isWhitespace }
+                    let bullet = !content.isEmpty && remaining.first == "•"
+                    if bullet { remaining.removeFirst() }
+                    guard remaining.hasPrefix(content) else { break }
+                    remaining = remaining.dropFirst(content.count)
+                    lines.append((bullet ? "• " : "") + row)
+                }
+                if remaining.isEmpty {
+                    let rebuilt = preservingLines(text, from: lines.joined(separator: "\n"))
+                    if rebuilt != text { return rebuilt }
+                }
+            }
+        }
+        // If Copy was unavailable, split a flattened list only at explicit
+        // repeated markers. Never infer paragraph boundaries from punctuation.
+        guard text.filter({ $0 == "•" }).count >= 2 else { return text }
+        return text.replacingOccurrences(of: #"(?<=\S)[ \t]*(?=•[ \t]+)"#, with: "\n", options: .regularExpression)
+    }
+
     static func capture(selection: String?, range: NSRange?, editable: Bool = false, value: String? = nil) -> CaptureDecision {
         if let selection, !selection.isEmpty {
             return range?.length == 0 ? .conflictingSelection : .selection(selection)
