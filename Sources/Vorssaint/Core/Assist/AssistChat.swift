@@ -147,6 +147,19 @@ struct ChatExchange: Identifiable {
     }
 }
 
+struct ChatScrollPosition: Equatable {
+    let offset: CGFloat
+    let remaining: CGFloat
+
+    func followsLatest(after previous: Self?, following: Bool) -> Bool {
+        if remaining <= 3 { return true }
+        // Growing content increases the distance to the end. Only movement
+        // toward the beginning should interrupt a queued scroll to the end.
+        if let previous, offset < previous.offset { return false }
+        return following
+    }
+}
+
 enum ChatPolicy {
     static func expired(last: Date?, now: Date, minutes: Int) -> Bool {
         guard let last, minutes > 0 else { return false }

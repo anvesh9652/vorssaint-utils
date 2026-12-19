@@ -10,6 +10,10 @@ import Combine
 final class UpdateService: ObservableObject {
     static let shared = UpdateService()
 
+    // Official DMGs omit Assist. This applies to release builds too, regardless
+    // of the bundle ID or preferences imported from a stock installation.
+    static let usesUpstreamUpdater = false
+
     enum State: Equatable {
         case idle
         case checking
@@ -61,6 +65,7 @@ final class UpdateService: ObservableObject {
 
     /// Called at launch: checks shortly after start and then daily, if enabled.
     func startAutomaticChecks() {
+        guard Self.usesUpstreamUpdater else { return }
         consumeInstallResult()
         if AppInfo.isBeta && UserDefaults.standard.object(forKey: DefaultsKey.includeBetaUpdates) == nil {
             UserDefaults.standard.set(true, forKey: DefaultsKey.includeBetaUpdates)
@@ -86,7 +91,7 @@ final class UpdateService: ObservableObject {
     private func configureAutomaticChecks() {
         refreshTimer?.invalidate()
         refreshTimer = nil
-        guard autoCheckEnabled else { return }
+        guard Self.usesUpstreamUpdater, autoCheckEnabled else { return }
         // Hourly (was daily). Combined with the activate / panel-open checks, a new
         // release surfaces within the hour instead of up to a day later.
         let timer = Timer(timeInterval: 60 * 60, repeats: true) { [weak self] _ in
@@ -100,6 +105,10 @@ final class UpdateService: ObservableObject {
     // MARK: - Check
 
     func check(manual: Bool) {
+        guard Self.usesUpstreamUpdater else {
+            if manual { NSWorkspace.shared.open(AppInfo.repositoryURL.appendingPathComponent("releases")) }
+            return
+        }
         if AppInfo.isDeveloperBuild {
             // No real update target; reflect the simulation default so the
             // notification UI can be exercised locally.
@@ -194,7 +203,7 @@ final class UpdateService: ObservableObject {
     /// API. The hourly timer is the floor; this makes it feel immediate.
     func checkIfStale(maxAge: TimeInterval = 15 * 60) {
         if AppInfo.isDeveloperBuild { return }
-        guard autoCheckEnabled else { return }
+        guard Self.usesUpstreamUpdater, autoCheckEnabled else { return }
         switch state {
         case .checking, .downloading, .installing: return
         default: break
@@ -206,6 +215,7 @@ final class UpdateService: ObservableObject {
     // MARK: - Download & install
 
     func downloadAndInstall() {
+        guard Self.usesUpstreamUpdater else { return }
         if AppInfo.isDeveloperBuild { return }  // never replace the local dev build over itself
         guard let downloadURL else { return }
         // Pre-flight BEFORE spending the download: a translocated app or one

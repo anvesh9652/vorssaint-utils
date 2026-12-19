@@ -8,6 +8,13 @@ private struct ChatHeight: PreferenceKey {
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value += nextValue() }
 }
 
+private struct TranscriptPosition: PreferenceKey {
+    static let defaultValue: ChatScrollPosition? = nil
+    static func reduce(value: inout ChatScrollPosition?, nextValue: () -> ChatScrollPosition?) {
+        if let next = nextValue() { value = next }
+    }
+}
+
 private extension View {
     func measureChatHeight() -> some View {
         background(GeometryReader { geometry in
@@ -26,6 +33,8 @@ struct AssistChatView: View {
     }
     @State private var values: [String: String] = [:]
     @State private var dismissed = false
+    @State private var following = true
+    @State private var position: ChatScrollPosition?
 
     private var matches: [ChatPreset] {
         dismissed ? [] : ChatPreset.matches(chat.draft, in: chat.presets)
@@ -33,15 +42,17 @@ struct AssistChatView: View {
 
     var body: some View {
         ScrollViewReader { scroll in
-            content.onPreferenceChange(ChatHeight.self) { height in
+            content(scroll).onPreferenceChange(ChatHeight.self) { height in
                 DispatchQueue.main.async {
-                    if chat.fitContent(height) { scroll.scrollTo("end", anchor: .bottom) }
+                    if chat.fitContent(height), following {
+                        scroll.scrollTo("end", anchor: .bottom)
+                    }
                 }
             }
         }
     }
 
-    private var content: some View {
+    private func content(_ scroll: ScrollViewProxy) -> some View {
         VStack(spacing: 0) {
             composer.fixedSize(horizontal: false, vertical: true).measureChatHeight()
             Divider()
@@ -50,7 +61,7 @@ struct AssistChatView: View {
             } else if !matches.isEmpty {
                 suggestions
             } else if !chat.turns.isEmpty || chat.pending != nil {
-                transcript
+                transcript(scroll)
             } else { Spacer(minLength: 0) }
             if !chat.error.isEmpty {
                 Text(chat.error).foregroundStyle(.orange).font(.system(size: 14)).padding(10).textSelection(.enabled).fixedSize(horizontal: false, vertical: true).measureChatHeight()
@@ -64,6 +75,12 @@ struct AssistChatView: View {
         .environment(\.openURL, OpenURLAction { url in
             ["https","http"].contains(url.scheme?.lowercased() ?? "") ? .systemAction : .discarded
         })
+        .onChange(of: chat.pending?.id) { _, id in
+            if id != nil || chat.turns.isEmpty {
+                position = nil
+                following = true
+            }
+        }
         .onChange(of: chat.draft) { _, _ in
             index = 0
             dismissed = false
@@ -151,18 +168,49 @@ struct AssistChatView: View {
         }
     }
 
-    private var transcript: some View {
-        // Keep one row identity from the first chunk through completion. Only follow
-        // the tail after the window has finished growing for this layout pass.
+    private func transcript(_ scroll: ScrollViewProxy) -> some View {
         let pending = chat.pending
         let turns = chat.turns + (pending.map { [$0] } ?? [])
-        return ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                ForEach(turns) { turn in
-                    ChatReply(turn: turn, streaming: turn.id == pending?.id)
+        return GeometryReader { viewport in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    ForEach(turns) { turn in
+                        ChatReply(turn: turn, streaming: turn.id == pending?.id)
+                    }
                 }
-            }.padding(.horizontal, 20).padding(.vertical, 16).measureChatHeight()
-            Color.clear.frame(height: 1).id("end")
+                .padding(.horizontal, 20).padding(.vertical, 16).measureChatHeight()
+                .background(GeometryReader { content in
+                    let frame = content.frame(in: .named("chatTranscript"))
+                    Color.clear.preference(key: TranscriptPosition.self, value: ChatScrollPosition(
+                        offset: max(0, -frame.minY), remaining: frame.maxY - viewport.size.height))
+                })
+                .id("end")
+            }
+            .coordinateSpace(name: "chatTranscript")
+            .onPreferenceChange(TranscriptPosition.self) { next in
+                guard let next else { return }
+                following = next.followsLatest(after: position, following: following)
+                position = next
+            }
+            .overlay(alignment: .bottom) {
+                if !following {
+                    Button {
+                        following = true
+                        scroll.scrollTo("end", anchor: .bottom)
+                    } label: {
+                        Image(systemName: "arrow.down")
+                            .font(.system(size: 15, weight: .semibold))
+                            .frame(width: 32, height: 32)
+                            .background(.regularMaterial, in: Circle())
+                            .overlay(Circle().strokeBorder(.primary.opacity(0.15)))
+                            .shadow(color: .black.opacity(0.16), radius: 4, y: 2)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Jump to latest reply")
+                    .help("Jump to latest reply")
+                    .padding(.bottom, 10)
+                }
+            }
         }
     }
 

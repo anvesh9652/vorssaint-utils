@@ -38,7 +38,8 @@ final class AssistChat: ObservableObject {
     private var origin: NSRunningApplication?
     private var insertion: Task<Void, Never>?
 
-    func values(for template: ChatPreset, model: String?) async throws -> [String: String] {
+    private func values(for template: ChatPreset, model: String?,
+                        onRestore: AssistSelectionService.RestoreHandler? = nil) async throws -> [String: String] {
         let now = Date()
         var values = [String: String]()
         for name in template.fields() {
@@ -55,7 +56,7 @@ final class AssistChat: ObservableObject {
                     throw AssistFailure("Highlight text in another app and open Chat with its shortcut.")
                 }
                 guard await Permissions.shared.verifyAccessibility() else { throw AssistSelectionError.permission }
-                let capture = try await AssistSelectionService().capture(app: origin, selectionOnly: true)
+                let capture = try await AssistSelectionService().capture(app: origin, selectionOnly: true, onRestore: onRestore)
                 guard let capture, !capture.wholeField else { throw AssistFailure("Highlight text first. No selection was found.") }
                 values[name] = capture.text
             default: values[name] = field.value(at: now)
@@ -162,7 +163,7 @@ final class AssistChat: ObservableObject {
         insertion?.cancel()
         let command = ChatPreset.invocation(prompt, in: presets)
         let search = web
-        let clipboard = NSPasteboard.general.changeCount
+        let originalClipboard = NSPasteboard.general.changeCount
         let stats = UserDefaults.standard.bool(forKey: "assist.chat.stats")
         let exchange = Exchange(prompt: prompt, model: library.config.label(ref), command: command)
         pending = exchange
@@ -172,9 +173,12 @@ final class AssistChat: ObservableObject {
         task = Task {
             do {
                 try Task.checkCancellation()
+                var clipboard = originalClipboard
                 var completed = exchange
                 if let command {
-                    let automatic = try await values(for: command.preset, model: ref.model)
+                    let automatic = try await values(for: command.preset, model: ref.model) { restoration in
+                        clipboard = restoration.advancing(clipboard)
+                    }
                     try Task.checkCancellation()
                     let resolved = command.preset.expand(automatic.merging(custom) { original, _ in original })
                     completed.presetText = resolved

@@ -19,6 +19,16 @@ final class AssistSelectionPasteboard {
         "com.apple.pasteboard.promised-file-content-type",
     ]
 
+    struct Restoration {
+        let original: Int
+        let restored: Int
+
+        func advancing(_ expected: Int) -> Int {
+            expected == original ? restored : expected
+        }
+    }
+
+    private(set) var restoration: Restoration?
     let board: NSPasteboard
     private var snapshot: [NSPasteboardItem]?
     private var initialCount: Int?
@@ -129,6 +139,10 @@ final class AssistSelectionPasteboard {
         let restored = board.prepareForNewContents(with: .currentHostOnly)
         ignoredChangeCount = restored
         guard board.changeCount == restored else { return true }
-        return snapshot.isEmpty || board.writeObjects(snapshot)
+        let success = snapshot.isEmpty || board.writeObjects(snapshot)
+        if success, let initialCount, board.changeCount == restored {
+            restoration = Restoration(original: initialCount, restored: restored)
+        }
+        return success
     }
 }

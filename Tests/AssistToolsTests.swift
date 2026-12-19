@@ -229,6 +229,13 @@ enum AssistToolsTests {
         suite.expect(!ChatPolicy.expired(last: now, now: now.addingTimeInterval(90000), minutes: 0), "Never expires")
         suite.expect(ChatPolicy.sends(command: true, shift: false, commandRequired: true), "Command Return sends")
         suite.expect(!ChatPolicy.sends(command: false, shift: true, commandRequired: false), "Shift Return adds line")
+        let bottom = ChatScrollPosition(offset: 210, remaining: 0)
+        let streamed = ChatScrollPosition(offset: 210, remaining: 40)
+        let earlier = ChatScrollPosition(offset: 125, remaining: 125)
+        suite.expect(streamed.followsLatest(after: bottom, following: true), "New tokens keep following the bottom")
+        suite.expect(!earlier.followsLatest(after: streamed, following: true), "Scrolling up pauses following")
+        suite.expect(!streamed.followsLatest(after: earlier, following: false), "Scrolling part way down stays paused")
+        suite.expect(bottom.followsLatest(after: earlier, following: false), "Returning to the bottom resumes following")
         let starter = ChatPreset.load(nil)
         suite.expect(starter == [.summary] && ChatPreset.summary.fields() == ["selection"],
                      "Chat starts with one selection summary")

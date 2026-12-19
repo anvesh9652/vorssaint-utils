@@ -743,7 +743,14 @@ struct AboutSettings: View {
                 aboutContent
             }
 
-            UpdatesView()
+            if UpdateService.usesUpstreamUpdater {
+                UpdatesView()
+            } else {
+                Section(l10n.s.updatesSection) {
+                    Text("This build includes Assist. Update it by syncing and rebuilding your fork.")
+                    Link("View upstream releases", destination: AppInfo.repositoryURL.appendingPathComponent("releases"))
+                }
+            }
         }
         .formStyle(.grouped)
     }

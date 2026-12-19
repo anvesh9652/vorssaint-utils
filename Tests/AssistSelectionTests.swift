@@ -175,6 +175,7 @@ private func testAssistSelectionPasteboard(_ suite: TestSuite) {
         suite.expect(newer.restore(), "Losing clipboard ownership is an ordinary completion")
         suite.expect(board.string(forType: .string) == "new user copy",
                      "Restoration never overwrites a newer clipboard owner")
+        suite.expect(newer.restoration == nil, "A user copy during capture cannot advance auto-copy")
         suite.expect(newer.ignoredChangeCount != board.changeCount, "History can still observe the user's later copy")
 
         let copy = AssistSelectionPasteboard(board: board)
@@ -188,6 +189,14 @@ private func testAssistSelectionPasteboard(_ suite: TestSuite) {
         let contents = try fresh.flatMap(copy.copiedText)
         suite.expect(contents == "new user copy", "A verified fresh copy with identical bytes is accepted")
         suite.expect(copy.restore(), "Selection capture can restore the previous clipboard")
+        let expected = copy.restoration?.advancing(originalCount)
+        suite.expect(expected == board.changeCount && expected != originalCount,
+                     "Auto-copy follows the restore of its original clipboard")
+        suite.expect(copy.restoration?.advancing(originalCount - 1) == originalCount - 1,
+                     "A copy before the snapshot still blocks auto-copy")
+        board.clearContents()
+        board.setString("later copy", forType: .string)
+        suite.expect(expected != board.changeCount, "A copy after restoration still blocks auto-copy")
     } catch {
         suite.expect(false, "Clipboard transaction threw on a private board: \(error)")
     }

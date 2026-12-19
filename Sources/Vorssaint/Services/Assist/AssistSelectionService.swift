@@ -22,7 +22,10 @@ struct AssistCapture {
 final class AssistSelectionService {
     private static let accessibilityQueue = DispatchQueue(label: "Vorssaint.Assist.Text", qos: .userInitiated)
 
-    func capture(app: NSRunningApplication, selectionOnly: Bool = false) async throws -> AssistCapture? {
+    typealias RestoreHandler = @MainActor (AssistSelectionPasteboard.Restoration) -> Void
+
+    func capture(app: NSRunningApplication, selectionOnly: Bool = false,
+                 onRestore: RestoreHandler? = nil) async throws -> AssistCapture? {
         let timing = AssistSelectionTiming.begin("Capture")
         defer { AssistSelectionTiming.end("Capture", timing) }
         let discovery: (AssistSelectionFocus, AssistSelectionRules.CaptureDecision) =
@@ -57,7 +60,7 @@ final class AssistSelectionService {
             if (selectionOnly || (!focus.editable && text.contains("•"))), AssistSelectionRules.needsLayoutCopy(text) {
                 let copied: String?
                 do {
-                    copied = try await Self.performOnClipboard(timeout: 1.2, requiresRestore: true) { work, clipboard in
+                    copied = try await Self.performOnClipboard(timeout: 1.2, requiresRestore: true, onRestore: onRestore) { work, clipboard in
                         let ax = AssistSelectionAccessibility(app: app, time: 1.15, check: work.check)
                         try ax.verify(focus, unchanged: true)
                         // Optional formatting must not prevent capture if the
@@ -240,10 +243,10 @@ final class AssistSelectionService {
     }
 
     private static func performOnClipboard<Value>(
-        timeout: TimeInterval, requiresRestore: Bool,
+        timeout: TimeInterval, requiresRestore: Bool, onRestore: RestoreHandler? = nil,
         _ body: @escaping (AssistSelectionWork<Value>, AssistSelectionPasteboard) throws -> Value
     ) async throws -> Value {
-        try await perform(timeout: timeout, clipboard: true) { work in
+        let (value, restoration) = try await perform(timeout: timeout, clipboard: true) { work in
             let clipboard = AssistSelectionPasteboard(board: .general)
             let result = Result { try body(work, clipboard) }
             let restored = clipboard.restore()
@@ -255,8 +258,10 @@ final class AssistSelectionService {
             // A dispatched Paste is final. A capture must fail if returning the
             // preserved clipboard failed after its temporary Copy.
             if !restored && requiresRestore { throw AssistSelectionError.clipboard }
-            return try result.get()
+            return (try result.get(), clipboard.restoration)
         }
+        if let restoration { onRestore?(restoration) }
+        return value
     }
 
     private static func perform<Value>(
