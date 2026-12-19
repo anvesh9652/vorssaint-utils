@@ -64,12 +64,33 @@ struct AssistSelectionSettings: View {
             Toggle(l10n.s.quickToolShortcutToggle, isOn: $enabled)
                 .onChange(of: enabled) { _, _ in session.sync() }
             if enabled {
-                ShortcutPreferenceRow(role: .assist, isEnabled: enabled) { session.sync() }
+                HStack {
+                    Text("Open Assist")
+                    Spacer()
+                    AssistRecorder(raw: binding) { raw in
+                        try AssistLibrary.shared.validateShortcut(raw, tool: nil)
+                        binding = raw
+                        UserDefaults.standard.set(raw, forKey: DefaultsKey.assistShortcut)
+                        session.sync()
+                    }
+                    Button("Reset") {
+                        let standard = GlobalShortcut.assistDefault.storageValue
+                        guard (try? AssistLibrary.shared.validateShortcut(standard, tool: nil)) != nil else {
+                            session.physicalUnavailable(true)
+                            return
+                        }
+                        binding = standard
+                        UserDefaults.standard.set(binding, forKey: DefaultsKey.assistShortcut)
+                        session.sync()
+                    }
+                }
+                Text("Press keys together, then release. Left and right modifiers are distinct. A single letter takes over that key in other apps.")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 if session.unavailable {
                     Text(l10n.s.shortcutUnavailable).foregroundStyle(.orange)
                 } else if permissions.accessibility {
-                    let shortcut = GlobalShortcut(storageValue: binding) ?? .assistDefault
-                    Text("Highlight text or place the caret in an editable field and press \(shortcut.displayString). With no selection, Assist reviews the entire field. Use ⌘Z in the editor to undo.")
+                    let shortcut = AssistBinding.label(binding)
+                    Text("Highlight text or place the caret in an editable field and press \(shortcut). With no selection, Assist reviews the entire field. Use ⌘Z in the editor to undo.")
                         .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
             }

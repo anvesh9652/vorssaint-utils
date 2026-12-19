@@ -5,6 +5,7 @@ import Foundation
 
 enum AssistToolsTests {
     static func run(_ suite: TestSuite) {
+        bindingTests(suite)
         var config = AssistConfiguration()
         let a = AssistAction(name: "Meeting title", instruction: "Extract a title.", pinned: true, shortcut: "control+option:5")
         do { try config.upsert(a) } catch { suite.expect(false, "Failed to save a valid tool") }
@@ -70,5 +71,35 @@ enum AssistToolsTests {
             let saved = try String(contentsOf: file, encoding: .utf8)
             suite.expect(!saved.contains("apiKey") && !saved.contains("Bearer "), "Keychain data excluded from tools")
         } catch { suite.expect(false, "Tool round trip failed: \(error)") }
+    }
+
+    private static func bindingTests(_ suite: TestSuite) {
+        let left = AssistBinding([55, 0])
+        let right = AssistBinding([54, 0])
+        suite.expect(!AssistBinding.overlaps(left.raw, right.raw), "Opposite command keys stay distinct")
+        suite.expect(AssistBinding.overlaps(right.raw, "command:0"), "Legacy shortcuts accept either hand")
+        suite.expect(AssistBinding.overlaps("physical:0+1", "physical:1"), "Reject ambiguous chord prefixes")
+        suite.expect(AssistBinding(raw: "physical:0+0") == nil && AssistBinding(raw: "physical:128") == nil,
+                     "Reject broken key data")
+        for code in 0...127 {
+            let binding = AssistBinding([Int64(code)])
+            suite.expect(AssistBinding(raw: binding.raw) == binding, "Single physical key round trip")
+        }
+        for (mask, code) in [(1,59), (8192,62), (2,56), (4,60), (8,55), (16,54), (32,58), (64,61)] {
+            suite.expect(AssistBinding.held(.init(rawValue: UInt64(mask)), fn: false) == [Int64(code)],
+                         "Decode modifier side from hardware flags")
+        }
+        var tap = AssistModifierTap()
+        _ = tap.change([54], at: 1)
+        _ = tap.change([54, 55], at: 1.1)
+        _ = tap.change([55], at: 1.2)
+        suite.expect(tap.change([], at: 1.3) == AssistBinding([54,55]), "Both sides form one chord")
+        _ = tap.change([56], at: 2)
+        tap.cancel()
+        suite.expect(tap.change([], at: 2.2) == nil, "Typing or clicking cancels a modifier tap")
+        _ = tap.change([61], at: 3)
+        suite.expect(tap.change([], at: 4) == nil, "Long holds do not fire taps")
+        _ = tap.change([61], at: 5)
+        suite.expect(tap.change([], at: 5.2) == AssistBinding([61]), "Right Option alone")
     }
 }

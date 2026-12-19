@@ -34,14 +34,21 @@ final class AssistSession: ObservableObject {
     private init() {
         key.onPress = { [weak self] in self?.invoke() }
         accessObserver = Permissions.shared.$accessibility.dropFirst().removeDuplicates().sink { [weak self] granted in
-            guard !granted, let self, self.busy || self.capture != nil else { return }
-            self.close()
+            guard let self else { return }
+            if !granted {
+                AssistKeyboard.shared.cancel()
+                if self.busy || self.capture != nil { self.close() }
+            }
+            DispatchQueue.main.async { self.sync() }
         }
     }
 
+    func physicalUnavailable(_ value: Bool) { unavailable = value }
+
     func sync() {
         let enabled = AppFeature.assist.isAvailable && UserDefaults.standard.bool(forKey: DefaultsKey.assistShortcutEnabled)
-        unavailable = !key.sync(enabled: enabled, shortcut: GlobalShortcutRole.assist.savedShortcut,
+        let carbon = AssistBinding(raw: AssistLibrary.shared.mainShortcut) == nil
+        unavailable = !key.sync(enabled: enabled && carbon && !ShortcutCapture.isCapturing, shortcut: GlobalShortcutRole.assist.savedShortcut,
                                 storageKey: DefaultsKey.assistShortcut)
         AssistLibrary.shared.sync()
         if !enabled { close() }
@@ -243,68 +250,139 @@ private struct AssistReview: View {
     @State private var instruction = ""
     @ObservedObject private var l10n = L10n.shared
 
+    @State private var original = false
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Label("Assist", systemImage: AppFeature.assist.symbolName).font(.headline)
+        VStack(alignment: .leading, spacing: 15) {
+            HStack(spacing: 9) {
+                Image(systemName: AppFeature.assist.symbolName).foregroundStyle(Color.accentColor)
+                Text("Assist").font(.headline)
+                if !session.appName.isEmpty {
+                    Text("·").foregroundStyle(.tertiary)
+                    Text(session.appName).foregroundStyle(.secondary).lineLimit(1)
+                }
                 Spacer()
-                Text(session.appName).foregroundStyle(.secondary).lineLimit(1)
+                Button { settings() } label: { Image(systemName: "gearshape") }
+                    .buttonStyle(.plain).foregroundStyle(.secondary).help(l10n.s.menuSettings)
+                Button { session.close() } label: { Image(systemName: "xmark.circle.fill") }
+                    .buttonStyle(.plain).foregroundStyle(.secondary).keyboardShortcut(.cancelAction)
+                    .help(session.busy ? "Stop" : l10n.s.uninstallerCancel)
             }
             if !session.source.isEmpty {
-                excerpt(session.source, label: session.wholeField ? "Entire field" : "Selection", color: .secondary)
-                AssistChoices(run: session.run)
-                    .disabled(session.busy)
-                HStack {
-                    TextField("Custom instruction…", text: $instruction).onSubmit { custom() }
-                    Button { custom() } label: { Image(systemName: "arrow.up.circle.fill") }
-                        .disabled(instruction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                        .accessibilityLabel("Run instruction")
-                }.disabled(session.busy)
-                HStack {
-                    if session.busy { ProgressView().controlSize(.small) }
-                    Text(session.action?.name ?? "Choose a tool")
-                    Spacer()
-                    Text(library.routeLabel(session.action))
-                        .lineLimit(1).foregroundStyle(.secondary)
-                }.font(.caption)
-                excerpt(session.result, label: AssistStrings(l10n.language).preview, color: .accentColor)
-            }
-            if !session.message.isEmpty {
-                Text(session.message).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            }
-            HStack {
-                Button(session.busy ? "Stop" : l10n.s.uninstallerCancel) { session.close() }.keyboardShortcut(.cancelAction)
-                Spacer()
-                if session.needsAccess || (session.result.isEmpty && !session.busy) {
-                    Button(l10n.s.menuSettings) {
-                        session.close()
-                        SettingsRouter.shared.page = .assist
-                        appDelegate()?.openSettingsWindow()
+                preview
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Text("Quick actions").font(.subheadline.weight(.semibold))
+                        Spacer()
+                        Menu("All tools") {
+                            ForEach(library.config.ordered) { tool in
+                                Button { session.run(tool) } label: { Label(tool.name, systemImage: tool.symbol) }
+                            }
+                        }.fixedSize().menuStyle(.borderlessButton)
                     }
-                } else if !session.result.isEmpty {
-                    Button(l10n.s.menuCopy) { session.copy() }.disabled(session.busy)
-                    Button("Insert below") { session.replace(below: true) }.disabled(!session.canInsert)
-                    Button(session.wholeField ? "Replace field" : "Replace selection") { session.replace() }
-                        .buttonStyle(.borderedProminent).disabled(!session.canReplace)
-                }
+                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible())], spacing: 9) {
+                        ForEach(library.config.ordered.filter(\.pinned).prefix(4)) { tool in
+                            AssistQuickAction(tool: tool) { session.run(tool) }
+                        }
+                    }
+                }.disabled(session.busy)
+                HStack(spacing: 9) {
+                    Image(systemName: "pencil.line").foregroundStyle(.secondary)
+                    TextField("Describe a change…", text: $instruction).textFieldStyle(.plain).onSubmit { custom() }
+                    Button { custom() } label: {
+                        Image(systemName: "arrow.up.circle.fill").font(.title2).foregroundStyle(Color.accentColor)
+                    }.buttonStyle(.plain).disabled(instruction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        .accessibilityLabel("Run instruction")
+                }.padding(.horizontal, 11).frame(height: 38)
+                    .background(.background, in: RoundedRectangle(cornerRadius: 10))
+                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(.quaternary))
+                    .disabled(session.busy)
+                Divider()
+                footer.frame(height: 26)
+            } else {
+                Text(session.message).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Button(l10n.s.menuSettings) { settings() }
             }
         }
-        .padding(18).frame(width: 462).fixedSize(horizontal: false, vertical: true)
+        .padding(20).frame(width: 492).fixedSize(horizontal: false, vertical: true)
+        .onChange(of: session.result.isEmpty) { _, empty in if empty { original = false } }
+    }
+
+    private var preview: some View {
+        let scope = session.wholeField ? "Entire field" : "Selection"
+        let showResult = !session.result.isEmpty && !original
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text(showResult ? AssistStrings(l10n.language).preview : scope)
+                    .font(.caption.weight(.semibold)).foregroundStyle(showResult ? Color.accentColor : .secondary)
+                Spacer()
+                if !session.result.isEmpty {
+                    Button(original ? "Show result" : "Show original") { original.toggle() }
+                        .buttonStyle(.link).font(.caption)
+                }
+            }.frame(height: 16)
+            ScrollView {
+                Text(verbatim: showResult ? session.result : session.source)
+                    .textSelection(.enabled).lineSpacing(3)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }.frame(height: 77)
+        }.padding(12)
+            .background((showResult ? Color.accentColor : Color.secondary).opacity(0.075),
+                        in: RoundedRectangle(cornerRadius: 11))
+    }
+
+    private var footer: some View {
+        HStack(spacing: 10) {
+            if session.busy { ProgressView().controlSize(.small) }
+            if !session.message.isEmpty {
+                Text(session.message).font(.caption).lineLimit(2).help(session.message)
+            } else {
+                let model = library.routeLabel(session.action)
+                Text(session.busy ? (session.action?.name ?? "Working…") : model)
+                    .lineLimit(1).truncationMode(.middle).font(.caption).foregroundStyle(.secondary).help(model)
+            }
+            Spacer(minLength: 0)
+            if session.busy {
+                Button("Stop") { session.close() }
+            } else if !session.result.isEmpty {
+                Button(l10n.s.menuCopy) { session.copy() }
+                Button("Insert below") { session.replace(below: true) }.disabled(!session.canInsert)
+                Button(session.wholeField ? "Replace field" : "Replace selection") { session.replace() }
+                    .buttonStyle(.borderedProminent).disabled(!session.canReplace)
+            }
+        }
+    }
+
+    private func settings() {
+        session.close()
+        SettingsRouter.shared.page = .assist
+        appDelegate()?.openSettingsWindow()
     }
 
     private func custom() {
         guard !instruction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         session.run(AssistAction(name: "Custom instruction", instruction: instruction))
     }
+}
 
-    private func excerpt(_ text: String, label: String, color: Color) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Text(label).font(.caption).foregroundStyle(.secondary)
-            ScrollView {
-                Text(verbatim: text).frame(maxWidth: .infinity, alignment: .leading).padding(10)
+private struct AssistQuickAction: View {
+    let tool: AssistAction
+    let run: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: run) {
+            HStack(spacing: 9) {
+                Image(systemName: tool.symbol).foregroundStyle(Color.accentColor).frame(width: 18)
+                Text(tool.name).lineLimit(1)
+                Spacer(minLength: 0)
+                if tool.replacesSilently { Image(systemName: "bolt.fill").font(.caption).foregroundStyle(.secondary) }
             }
-            .frame(height: 90)
-            .background(color.opacity(0.1), in: RoundedRectangle(cornerRadius: 9))
-        }
+            .padding(.horizontal, 11).frame(height: 37)
+            .background(hovering ? Color.accentColor.opacity(0.12) : Color.secondary.opacity(0.075),
+                        in: RoundedRectangle(cornerRadius: 9))
+            .contentShape(Rectangle())
+        }.buttonStyle(.plain).onHover { hovering = $0 }
+            .help(tool.name + " · " + tool.mode.title)
     }
 }

@@ -47,7 +47,7 @@ struct AssistSettings: View {
                     VStack(alignment: .leading, spacing: 4) {
                         HStack {
                             Text("Assist").font(.title2.bold())
-                            Text("Phase 6").font(.caption.weight(.medium)).foregroundStyle(Color.accentColor)
+                            Text("Phase 6.2").font(.caption.weight(.medium)).foregroundStyle(Color.accentColor)
                         }
                         Text("Choose a tool for selected text, an entire field or a draft in Utilities.")
                             .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
@@ -106,8 +106,8 @@ struct AssistSettings: View {
                     }
                     Spacer()
                     if library.conflicts.contains(tool.id) { Text("Shortcut unavailable").foregroundStyle(.orange) }
-                    if let raw = tool.shortcut, let value = GlobalShortcut(storageValue: raw) {
-                        Text(value.displayString).font(.callout).foregroundStyle(.secondary)
+                    if let raw = tool.shortcut {
+                        Text(AssistBinding.label(raw)).font(.callout).foregroundStyle(.secondary)
                     }
                     Image(systemName: "chevron.right").foregroundStyle(.secondary)
                 }.contentShape(Rectangle())

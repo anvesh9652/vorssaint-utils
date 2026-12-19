@@ -171,15 +171,30 @@ final class AssistLibrary: ObservableObject {
         throw AssistFailure("No available model. Check active providers and the default in Assist → Models.")
     }
 
+    var mainShortcut: String {
+        UserDefaults.standard.string(forKey: DefaultsKey.assistShortcut) ?? GlobalShortcut.assistDefault.storageValue
+    }
+
+    func validateShortcut(_ raw: String, tool: UUID?) throws {
+        if tool != nil && AssistBinding.overlaps(mainShortcut, raw) {
+            throw AssistFailure("This shortcut opens Assist.")
+        }
+        if let other = config.actions.first(where: { item in
+            item.id != tool && (item.shortcut.map { AssistBinding.overlaps(raw, $0) } ?? false)
+        }) { throw AssistFailure("Already used by " + other.name + ".") }
+        let physical = AssistBinding(raw: raw)
+        if let value = physical?.generic ?? GlobalShortcut(storageValue: raw),
+           value.conflictsWithSystemShortcut(for: nil) || GlobalShortcutRole.conflict(for: value, excluding: .assist) != nil {
+            throw AssistFailure("This shortcut is already in use by macOS or another feature.")
+        }
+    }
+
     func store(_ tool: AssistAction) throws {
         var next = config
         var tool = tool
         tool.name = tool.name.trimmingCharacters(in: .whitespacesAndNewlines)
         try next.upsert(tool)
-        if let raw = tool.shortcut, let value = GlobalShortcut(storageValue: raw),
-           value.conflictsWithSystemShortcut(for: nil) || GlobalShortcutRole.conflict(for: value, excluding: nil) != nil {
-            throw AssistFailure("This shortcut is already in use by macOS or another feature.")
-        }
+        if let raw = tool.shortcut { try validateShortcut(raw, tool: tool.id) }
         try save(next)
     }
 
@@ -192,6 +207,7 @@ final class AssistLibrary: ObservableObject {
     func suspend() {
         keys.forEach { $0.unregister() }
         keys.removeAll()
+        _ = AssistKeyboard.shared.configure([:])
     }
 
     func sync() {
@@ -202,17 +218,32 @@ final class AssistLibrary: ObservableObject {
             conflicts = []
             return
         }
+        var physical: [AssistBinding: AssistKeyboard.Handler] = [:]
+        var physicalTools = Set<UUID>()
+        if let main = AssistBinding(raw: mainShortcut) {
+            physical[main] = { AssistSession.shared.invoke() }
+        }
         for action in config.actions {
-            guard let raw = action.shortcut, let shortcut = GlobalShortcut(storageValue: raw) else { continue }
+            guard let raw = action.shortcut else { continue }
+            if let binding = AssistBinding(raw: raw) {
+                guard (try? validateShortcut(raw, tool: action.id)) != nil else { failed.insert(action.id); continue }
+                physical[binding] = { AssistSession.shared.invoke(action) }
+                physicalTools.insert(action.id)
+                continue
+            }
+            guard let shortcut = GlobalShortcut(storageValue: raw) else { failed.insert(action.id); continue }
             let key = QuickToolHotkey(id: 30000 + UInt32(keys.count))
             key.onPress = { AssistSession.shared.invoke(action) }
-            if GlobalShortcutRole.conflict(for: shortcut, excluding: nil) != nil ||
+            if AssistBinding.overlaps(mainShortcut, raw) || GlobalShortcutRole.conflict(for: shortcut, excluding: .assist) != nil ||
                 shortcut.conflictsWithSystemShortcut(for: nil) ||
                 !key.sync(enabled: true, shortcut: shortcut, storageKey: "assist.tool." + action.id.uuidString) {
                 key.unregister()
                 failed.insert(action.id)
             } else { keys.append(key) }
         }
+        let installed = AssistKeyboard.shared.configure(physical)
+        if !installed { failed.formUnion(physicalTools) }
+        if AssistBinding(raw: mainShortcut) != nil { AssistSession.shared.physicalUnavailable(!installed) }
         conflicts = failed
     }
 }

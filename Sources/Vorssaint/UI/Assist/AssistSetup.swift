@@ -330,13 +330,15 @@ struct AssistToolEditor: View {
                 HStack {
                     Text("Direct shortcut")
                     Spacer()
-                    ShortcutRecorderButton(shortcut: draft.shortcut.flatMap(GlobalShortcut.init(storageValue:)) ?? .assistDefault,
-                        isEnabled: true, waitingTitle: "Press keys", emptyTitle: draft.shortcut == nil ? "Record" : nil,
-                        clearAction: { draft.shortcut = nil }, invalidAction: { error = "Choose another shortcut." },
-                        captureAction: { draft.shortcut = $0.storageValue; error = "" })
-                        .frame(width: 145, height: 25)
+                    AssistRecorder(raw: draft.shortcut) { raw in
+                        try library.validateShortcut(raw, tool: draft.id)
+                        draft.shortcut = raw
+                        error = ""
+                    }
                     if draft.shortcut != nil { Button("Clear") { draft.shortcut = nil } }
                 }
+                Text("Press keys together, then release. A modifier alone triggers on tap. Single letters replace normal typing in other apps.")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 if !draft.selectionOnly && draft.mode != .preview {
                     Text("Without a selection this operates on the entire focused field.").foregroundStyle(.orange)
                 }
