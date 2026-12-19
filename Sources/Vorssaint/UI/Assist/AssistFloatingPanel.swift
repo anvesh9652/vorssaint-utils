@@ -135,9 +135,7 @@ extension View {
                 .frame(maxWidth: .infinity).frame(height: 14).overlay(AssistGrip()).padding(.horizontal, 26)
         }
         .overlay(alignment: .bottomTrailing) {
-            Image(systemName: "arrow.down.right").font(.system(size: 10, weight: .medium))
-                .foregroundStyle(.secondary).frame(width: 20, height: 20)
-                .overlay(AssistGrip(resize: true)).padding(.trailing, 2).padding(.bottom, 2)
+            AssistGrip(resize: true).frame(width: 14, height: 14)
         }
     }
 }

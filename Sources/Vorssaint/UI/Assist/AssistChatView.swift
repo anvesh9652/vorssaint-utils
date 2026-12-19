@@ -170,17 +170,17 @@ struct AssistChatView: View {
 
     private var footer: some View {
         HStack(spacing: 12) {
-            ViewThatFits(in: .horizontal) {
-                Text(command ? "⌘↩ Send    ↩ New line" : "↩ Send    ⇧↩ New line").fixedSize()
-                Color.clear.frame(width: 0, height: 0)
-            }
-            Spacer(minLength: 0)
             AssistModelPicker(selection: chat.model ?? library.config.defaultModel, inherits: false, compact: true) { ref in
                 chat.model = ref
                 chat.error = ""
                 chat.focus = UUID()
             }.disabled(chat.pending != nil).frame(minWidth: 120).layoutPriority(1)
                 .help("Changing models sends this conversation to the selected provider on your next message.")
+            Spacer(minLength: 0)
+            ViewThatFits(in: .horizontal) {
+                Text(command ? "⌘↩ Send    ↩ New line" : "↩ Send    ⇧↩ New line").fixedSize()
+                Color.clear.frame(width: 0, height: 0)
+            }
             Button { preset = nil; chat.reset() } label: { Label("New", systemImage: "square.and.pencil") }
                 .fixedSize().keyboardShortcut("n").help("New Chat (⌘N)")
             Button {
@@ -191,7 +191,7 @@ struct AssistChatView: View {
             } label: { Image(systemName: "gearshape").frame(width: 24, height: 26) }.help("Chat settings")
             Button { chat.hide() } label: { Image(systemName: "xmark").frame(width: 24, height: 26) }.help("Close (Esc)")
         }.buttonStyle(.plain).font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
-            .padding(.leading, 18).padding(.trailing, 27).frame(minHeight: 46)
+            .padding(.horizontal, 18).frame(minHeight: 46)
             .overlay(alignment: .top) { Divider() }
     }
 
