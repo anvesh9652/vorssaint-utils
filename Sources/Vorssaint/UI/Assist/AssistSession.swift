@@ -18,6 +18,7 @@ final class AssistSession: ObservableObject {
     @Published private(set) var busy = false
     @Published private(set) var message = ""
     @Published private(set) var result = ""
+    @Published private(set) var wholeField = false
     @Published private(set) var source = ""
     @Published private(set) var appName = ""
     @Published private(set) var needsAccess = false
@@ -61,6 +62,7 @@ final class AssistSession: ObservableObject {
                 guard let value = try await service.capture(app: app) else { throw AssistSelectionError.empty }
                 try Task.checkCancellation()
                 capture = value
+                wholeField = value.wholeField
                 source = value.text
                 result = AssistSpacing.clean(source, keepIndentation: UserDefaults.standard.bool(
                     forKey: DefaultsKey.assistKeepIndentation))
@@ -149,6 +151,7 @@ final class AssistSession: ObservableObject {
         capture = nil
         busy = false
         needsAccess = false
+        wholeField = false
         source = ""
         result = ""
         message = ""
@@ -172,7 +175,7 @@ private struct AssistReview: View {
                 Text(session.appName).foregroundStyle(.secondary).lineLimit(1)
             }
             if !session.source.isEmpty {
-                excerpt(session.source, label: "Selection", color: .secondary)
+                excerpt(session.source, label: session.wholeField ? "Entire field" : "Selection", color: .secondary)
                 excerpt(session.result, label: AssistStrings(l10n.language).preview, color: .accentColor)
             }
             if !session.message.isEmpty {
@@ -189,7 +192,7 @@ private struct AssistReview: View {
                     }
                 } else if !session.result.isEmpty {
                     Button(l10n.s.menuCopy) { session.copy() }.disabled(session.busy)
-                    Button("Replace") { session.replace() }
+                    Button(session.wholeField ? "Replace field" : "Replace selection") { session.replace() }
                         .buttonStyle(.borderedProminent).disabled(!session.canReplace)
                 }
             }

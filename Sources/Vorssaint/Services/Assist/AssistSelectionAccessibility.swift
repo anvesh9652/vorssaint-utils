@@ -46,18 +46,32 @@ struct AssistSelectionAccessibility {
         }
     }
 
+    // Chromium defers enabling its accessibility tree after a request.
+    // Keep this slower first-use retry out of the normal native path.
+    static func usesChromium(_ app: NSRunningApplication) -> Bool {
+        guard let frameworks = app.bundleURL?.appendingPathComponent("Contents/Frameworks") else { return false }
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: frameworks.path)) ?? []
+        return names.contains {
+            $0 == "Electron Framework.framework" || $0.hasSuffix(" Framework.framework")
+                && ["Chrome", "Chromium", "Brave", "Edge", "Arc", "Vivaldi", "Opera"].contains(where: $0.contains)
+        }
+    }
+
     func discover() throws -> AssistSelectionFocus {
         guard AXIsProcessTrusted() else { throw AssistSelectionError.permission }
         try requireFrontmost()
         var raw = focusedElement()
         try checkProtected(raw)
         var field = control(from: raw)
-        if field == nil, set(application, "AXManualAccessibility", kCFBooleanTrue) {
-            // Electron may initially report a placeholder while loading its AX tree.
-            let retryUntil = min(deadline, ProcessInfo.processInfo.systemUptime + 0.22)
+        if field == nil {
+            let browser = Self.usesChromium(app)
+            _ = set(application, "AXManualAccessibility", kCFBooleanTrue)
+            if browser { _ = set(application, "AXEnhancedUserInterface", kCFBooleanTrue) }
+            let start = ProcessInfo.processInfo.systemUptime
+            let retryUntil = min(deadline, start + (browser ? 2.55 : 0.22))
             while field == nil, ProcessInfo.processInfo.systemUptime < retryUntil {
                 try requireFrontmost()
-                Thread.sleep(forTimeInterval: 0.015)
+                Thread.sleep(forTimeInterval: ProcessInfo.processInfo.systemUptime - start < 0.2 ? 0.015 : 0.075)
                 raw = focusedElement()
                 try checkProtected(raw)
                 field = control(from: raw)
@@ -178,6 +192,12 @@ struct AssistSelectionAccessibility {
             return selected
         }
         return range?.length == 0 || range == nil ? direct : nil
+    }
+
+    func setRange(_ range: NSRange, on element: AXUIElement) -> Bool {
+        var raw = CFRange(location: range.location, length: range.length)
+        guard let value = AXValueCreate(.cfRange, &raw) else { return false }
+        return set(element, kAXSelectedTextRangeAttribute, value)
     }
 
     func menuCommand(_ character: String) -> AXUIElement? {

@@ -8,6 +8,9 @@ struct AssistSelectionSettings: View {
     @ObservedObject private var permissions = Permissions.shared
     @ObservedObject private var l10n = L10n.shared
     @ObservedObject private var session = AssistSession.shared
+    @State private var confirmingReset = false
+    @State private var resetting = false
+    @State private var resetFailed = false
     @AppStorage(DefaultsKey.assistShortcutEnabled) private var enabled = false
     @AppStorage(DefaultsKey.assistShortcut) private var binding = GlobalShortcut.assistDefault.storageValue
 
@@ -24,8 +27,33 @@ struct AssistSelectionSettings: View {
                         .buttonStyle(.borderedProminent)
                 }
             }
+            HStack {
+                Button("Reset Accessibility…") { confirmingReset = true }
+                    .disabled(resetting)
+                if resetting { ProgressView().controlSize(.small) }
+                if resetFailed {
+                    Text("Reset failed. Remove Relay Utilities from Accessibility in System Settings and try again.")
+                        .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .alert("Reset Accessibility for Relay Utilities?", isPresented: $confirmingReset) {
+                Button(l10n.s.uninstallerCancel, role: .cancel) {}
+                Button("Reset and start over", role: .destructive) {
+                    session.close()
+                    AssistGuide.shared.dismiss()
+                    resetting = true
+                    resetFailed = false
+                    permissions.startOver(.accessibility) { success in
+                        resetting = false
+                        resetFailed = !success
+                        if success { AssistGuide.shared.start() }
+                    }
+                }
+            } message: {
+                Text("All Relay features that use Accessibility will lose access until you allow it again. Other apps and permissions stay unchanged.")
+            }
             if !permissions.accessibility {
-                Text("Accessibility gives Relay broad control of your Mac. Assist uses it to read and replace a selection when you press the shortcut. Manual cleanup works without it.")
+                Text("Accessibility gives Relay broad control of your Mac. Assist uses it to read and replace selected text, or the whole focused field when nothing is selected. Manual cleanup works without it.")
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             Toggle(l10n.s.quickToolShortcutToggle, isOn: $enabled)
@@ -36,12 +64,12 @@ struct AssistSelectionSettings: View {
                     Text(l10n.s.shortcutUnavailable).foregroundStyle(.orange)
                 } else if permissions.accessibility {
                     let shortcut = GlobalShortcut(storageValue: binding) ?? .assistDefault
-                    Text("Select text in another app and press \(shortcut.displayString). Review the result before replacing. Use ⌘Z in the editor to undo.")
+                    Text("Highlight text or place the caret in an editable field and press \(shortcut.displayString). With no selection, Assist reviews the entire field. Use ⌘Z in the editor to undo.")
                         .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
             }
         } header: {
-            Text("Use a selection from another app")
+            Text("Text in other apps")
         }
     }
 }

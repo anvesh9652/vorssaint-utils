@@ -14,6 +14,7 @@ final class ClipboardHistoryService {
 struct Probe {
     @MainActor static func main() {
         let app = NSApplication.shared
+        let whole = CommandLine.arguments.contains("--whole")
         if CommandLine.arguments.contains("--fixture") {
             app.setActivationPolicy(.regular)
             let menu = NSMenu()
@@ -33,20 +34,21 @@ struct Probe {
             let doc = NSTextView(frame: NSRect(x: 15, y: 15, width: 380, height: 100))
             doc.isRichText = false
             doc.allowsUndo = true
-            doc.string = "Alpha 🪴   beta\nGamma"
+            let original = "Alpha   🪴   beta\nGamma  "
+            doc.string = original
             win.contentView?.addSubview(doc)
             win.makeKeyAndOrderFront(nil)
             win.makeFirstResponder(doc)
-            doc.setSelectedRange(NSRange(location: 6, length: 9))
+            doc.setSelectedRange(NSRange(location: 8, length: whole ? 0 : 9))
             // Undo only inside our disposable editor.
             Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { timer in
                 MainActor.assumeIsolated {
-                    guard doc.string == "Alpha 🪴 beta\nGamma" else { return }
+                    guard doc.string == (whole ? "Alpha 🪴 beta\nGamma" : "Alpha   🪴 beta\nGamma  ") else { return }
                     timer.invalidate()
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
                         guard doc.undoManager?.canUndo == true else { exit(12) }
                         doc.undoManager?.undo()
-                        exit(doc.string == "Alpha 🪴   beta\nGamma" ? 0 : 13)
+                        exit(doc.string == original ? 0 : 13)
                     }
                 }
             }
@@ -63,7 +65,7 @@ struct Probe {
         Task { @MainActor in
             let child = Process()
             child.executableURL = Bundle.main.executableURL!
-            child.arguments = ["--fixture"]
+            child.arguments = whole ? ["--fixture", "--whole"] : ["--fixture"]
             let result: Int32
             do {
                 try child.run()
@@ -90,14 +92,14 @@ struct Probe {
                 panel.makeFirstResponder(field)
                 let started = ProcessInfo.processInfo.systemUptime
                 guard let first = try await service.capture(app: target),
-                    first.text == "🪴   beta", first.canPaste
+                    first.wholeField == whole, first.canPaste,
+                    first.text == (whole ? "Alpha   🪴   beta\nGamma  " : "🪴   beta")
                 else { throw AssistSelectionError.unsupported }
                 print("Selected capture (ms)", (ProcessInfo.processInfo.systemUptime - started) * 1000)
                 panel.orderOut(nil)
                 let t = ProcessInfo.processInfo.systemUptime
                 try await service.paste(AssistSpacing.clean(first.text, keepIndentation: false), into: first)
                 print("Selection commit including cleanup (ms)", (ProcessInfo.processInfo.systemUptime - t) * 1000)
-                guard try await service.capture(app: target) == nil else { throw AssistSelectionError.cannotPaste }
                 do {
                     try await service.paste("bad", into: first)
                     throw AssistSelectionError.cannotPaste
@@ -109,7 +111,7 @@ struct Probe {
                 guard !child.isRunning, child.terminationStatus == 0 else {
                     throw AssistSelectionError.cannotPaste
                 }
-                print("Caret ignored. Replacement and native Undo verified.")
+                print("Replacement scope and native Undo verified.")
                 print("AX native probe passed")
                 result = 0
             } catch {

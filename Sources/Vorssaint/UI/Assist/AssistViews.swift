@@ -21,7 +21,7 @@ struct AssistSettings: View {
                     VStack(alignment: .leading, spacing: 4) {
                         HStack {
                             Text("Assist").font(.title2.bold())
-                            Text("Phase 3").font(.caption.weight(.medium)).foregroundStyle(Color.accentColor)
+                            Text("Phase 3.1").font(.caption.weight(.medium)).foregroundStyle(Color.accentColor)
                                 .padding(.horizontal, 7).padding(.vertical, 3)
                                 .background(Color.accentColor.opacity(0.1), in: Capsule())
                         }

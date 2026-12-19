@@ -10,7 +10,7 @@ func runAssistSelectionTests(_ suite: TestSuite) {
     suite.expect(AssistSelectionRules.capture(selection: "hello", range: selected) == .selection("hello"),
                  "Read a selected range")
     suite.expect(AssistSelectionRules.capture(selection: "", range: caret) == .noSelection,
-                 "A caret never selects a field")
+                 "A caret in a read-only field never selects the field")
     suite.expect(AssistSelectionRules.capture(selection: nil, range: nil) == .noSelection,
                  "Never copy from an unknown selection")
     suite.expect(AssistSelectionRules.capture(selection: nil, range: selected) == .copy,
@@ -19,6 +19,32 @@ func runAssistSelectionTests(_ suite: TestSuite) {
                  "Reject conflicting input")
     suite.expect(AssistSelectionRules.capture(selection: "page", range: nil) == .selection("page"),
                  "Read-only web selections can still be previewed")
+    let original = "Hi 🪴   a\nB"
+    let whole = NSRange(location: 0, length: original.utf16.count)
+    let emoji = NSRange(location: 3, length: 2)
+    for location in [0, 2, original.utf16.count] {
+        let cursor = NSRange(location: location, length: 0)
+        suite.expect(AssistSelectionRules.capture(selection: nil, range: cursor, editable: true,
+                                                   value: original) == .field(original), "Use the entire editable control")
+        suite.expect(AssistSelectionRules.replacementRange(original: cursor, value: original, input: original,
+                                                           wholeField: true) == whole, "Replace the whole UTF-16 range")
+    }
+    suite.expect(AssistSelectionRules.capture(selection: "🪴", range: emoji, editable: true,
+                                               value: original) == .selection("🪴"), "Selection always wins")
+    suite.expect(AssistSelectionRules.replacementRange(original: emoji, value: original, input: "🪴",
+                                                       wholeField: false) == emoji, "Replace only highlighted bytes")
+    suite.expect(AssistSelectionRules.replacementRange(original: emoji, value: original, input: original,
+                                                       wholeField: true) == nil, "Never expand a selection")
+    suite.expect(AssistSelectionRules.replacementRange(original: caret, value: original + "!", input: original,
+                                                       wholeField: true) == nil, "Reject stale field contents")
+    suite.expect(AssistSelectionRules.capture(selection: nil, range: nil, editable: true,
+                                               value: original) == .noSelection, "Unknown is not a caret")
+    suite.expect(AssistSelectionRules.capture(selection: nil, range: emoji, editable: true,
+                                               value: original) == .copy, "Unreadable selection never widens")
+    suite.expect(AssistSelectionRules.capture(selection: "", range: caret, editable: false,
+                                               value: original) == .noSelection, "Never read a full static page")
+    suite.expect(AssistSelectionRules.capture(selection: "", range: caret, editable: true,
+                                               value: "") == .noSelection, "Ignore empty editors")
     suite.expect(!AssistSelectionRules.editable(role: "AXTextArea", reported: nil, valueSettable: false,
                                            rangeSettable: true, editableAncestor: false),
                  "A selection range alone does not make terminal scrollback editable")

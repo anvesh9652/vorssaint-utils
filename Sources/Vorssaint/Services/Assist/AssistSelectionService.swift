@@ -7,10 +7,15 @@ import os
 
 struct AssistCapture {
     let text: String
+    let wholeField: Bool
     fileprivate let app: NSRunningApplication
     fileprivate let focus: AssistSelectionFocus
 
-    var canPaste: Bool { focus.editable && (focus.range?.length ?? 0) > 0 }
+    var canPaste: Bool {
+        guard focus.editable, let range = focus.range else { return false }
+        return AssistSelectionRules.replacementRange(original: range, value: focus.value,
+            input: text, wholeField: wholeField) != nil
+    }
 }
 
 @MainActor
@@ -21,12 +26,13 @@ final class AssistSelectionService {
         let timing = AssistSelectionTiming.begin("Capture")
         defer { AssistSelectionTiming.end("Capture", timing) }
         let discovery: (AssistSelectionFocus, AssistSelectionRules.CaptureDecision) =
-            try await Self.perform(timeout: 0.8) { work in
+            try await Self.perform(timeout: 3.1) { work in
                 let timing = AssistSelectionTiming.begin("Read Accessibility")
                 defer { AssistSelectionTiming.end("Read Accessibility", timing) }
-                let ax = AssistSelectionAccessibility(app: app, time: 0.76, check: work.check)
+                let ax = AssistSelectionAccessibility(app: app, time: 3.0, check: work.check)
                 let focus = try ax.discover()
-                let decision = AssistSelectionRules.capture(selection: focus.selection, range: focus.range)
+                let decision = AssistSelectionRules.capture(selection: focus.selection, range: focus.range,
+                                                            editable: focus.editable, value: focus.value)
                 if case .selection(let text) = decision {
                     let element = focus.windowScoped ? (focus.rawFocus ?? focus.element) : focus.element
                     guard AssistSelectionRules.sameText(
@@ -43,8 +49,11 @@ final class AssistSelectionService {
         let (focus, decision) = discovery
         switch decision {
         case .selection(let text):
-            return AssistCapture(text: text, app: app, focus: focus)
+            return AssistCapture(text: text, wholeField: false, app: app, focus: focus)
+        case .field(let text):
+            return AssistCapture(text: text, wholeField: true, app: app, focus: focus)
         case .noSelection:
+            if focus.range == nil || !focus.editable { throw AssistSelectionError.unsupported }
             return nil
         case .conflictingSelection:
             throw AssistSelectionError.changed
@@ -58,7 +67,7 @@ final class AssistSelectionService {
                                                work: work, clipboard: clipboard) else {
                     throw AssistSelectionError.unsupported
                 }
-                return AssistCapture(text: text, app: app, focus: focus)
+                return AssistCapture(text: text, wholeField: false, app: app, focus: focus)
             }
         }
     }
@@ -90,7 +99,31 @@ final class AssistSelectionService {
         }
         try clipboard.save(check: ax.check)
 
-        let prepared = original
+        guard let prepared = AssistSelectionRules.replacementRange(original: original, value: current.value,
+                input: capture.text, wholeField: capture.wholeField) else { throw AssistSelectionError.changed }
+        var restoreCaret = false
+        defer {
+            if restoreCaret {
+                let cleanup = AssistSelectionAccessibility(app: capture.app, time: 0.18, check: {})
+                if (try? verify(cleanup, focus: focus, range: prepared)) != nil {
+                    _ = cleanup.setRange(original, on: focus.element)
+                }
+            }
+        }
+        if capture.wholeField {
+            try ax.verify(focus, unchanged: true)
+            try work.beginMutation()
+            restoreCaret = true
+            // Change the range only in the original control, and only after
+            // explicit confirmation. Never target the containing window.
+            guard ax.setRange(prepared, on: focus.element) else { throw AssistSelectionError.cannotPaste }
+            let until = ProcessInfo.processInfo.systemUptime + 0.18
+            while ax.range(focus.element) == original && ProcessInfo.processInfo.systemUptime < until {
+                try ax.requireFrontmost()
+                Thread.sleep(forTimeInterval: 0.006)
+            }
+            try verify(ax, focus: focus, range: prepared)
+        }
         let selectionWasReadThroughAX = try verifySelectedText(capture.text, range: prepared,
             ax: ax, focus: focus, work: work, clipboard: clipboard)
         try verify(ax, focus: focus, range: prepared)
@@ -114,6 +147,7 @@ final class AssistSelectionService {
             try ax.check()
             throw AssistSelectionError.cannotPaste
         }
+        restoreCaret = false
         // A successful menu dispatch may return before its recipient reads the
         // board. Keep this short grace period on the clipboard lane, then
         // restore even if cancellation arrived after the dispatch committed.

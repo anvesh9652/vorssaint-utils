@@ -284,19 +284,26 @@ final class Permissions: ObservableObject {
     /// makes the system ask afresh. `tccutil` does that for the calling
     /// user's own entries with no privilege, and is the command Apple
     /// documents for the purpose.
-    func startOver(_ kind: PermissionKind) {
+    func startOver(_ kind: PermissionKind, afterReset: ((Bool) -> Void)? = nil) {
         guard kind == .accessibility || kind == .screenRecording,
-              let bundleID = Bundle.main.bundleIdentifier else { return }
+              let bundleID = Bundle.main.bundleIdentifier, !bundleID.isEmpty else {
+            afterReset?(false)
+            return
+        }
         let service = kind == .accessibility ? "Accessibility" : "ScreenCapture"
         // Off the main thread through the bounded runner, like
         // `SelfUninstall.resetTCC`: a stuck tccutil must not hang the UI. The
         // hop back also lets the button's click finish before the card that
         // holds the button is rebuilt by the new request.
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            _ = Shell.run("/usr/bin/tccutil", ["reset", service, bundleID])
+            let result = Shell.run("/usr/bin/tccutil", ["reset", service, bundleID])
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.refreshActivePermissions()
+                if let afterReset {
+                    afterReset(result.status == 0)
+                    return
+                }
                 if kind == .accessibility { self.requestAccessibility() } else { self.requestScreenRecording() }
             }
         }

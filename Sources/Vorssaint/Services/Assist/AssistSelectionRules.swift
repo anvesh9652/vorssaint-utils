@@ -6,18 +6,34 @@ import Foundation
 enum AssistSelectionRules {
     enum CaptureDecision: Equatable {
         case selection(String)
+        case field(String)
         case noSelection
         case copy
         case conflictingSelection
     }
 
-    static func capture(selection: String?, range: NSRange?) -> CaptureDecision {
+    static func capture(selection: String?, range: NSRange?, editable: Bool = false, value: String? = nil) -> CaptureDecision {
         if let selection, !selection.isEmpty {
             return range?.length == 0 ? .conflictingSelection : .selection(selection)
         }
-        // Never synthesize Copy at an empty caret. Some editors copy the entire line.
-        guard let range, range.length > 0 else { return .noSelection }
-        return .copy
+        // Missing range metadata is not proof of a caret. Never widen an
+        // unreadable selection, or issue a blind Select All in an unknown app.
+        guard let range else { return .noSelection }
+        if range.length > 0 { return .copy }
+        guard editable, let value, !value.isEmpty,
+              substring(value, range: range) != nil else { return .noSelection }
+        return .field(value)
+    }
+
+    static func replacementRange(original: NSRange, value: String?, input: String,
+                                 wholeField: Bool) -> NSRange? {
+        if wholeField {
+            guard original.length == 0, !input.isEmpty, sameText(value, input) else { return nil }
+            return NSRange(location: 0, length: input.utf16.count)
+        }
+        guard original.length > 0 else { return nil }
+        if let value, !sameText(substring(value, range: original), input) { return nil }
+        return original
     }
 
     static func editable(role: String, reported: Bool?, valueSettable: Bool,
@@ -108,7 +124,7 @@ enum AssistSelectionError: LocalizedError {
         case .unsupported:
             return "The app did not expose the text. Select it explicitly or enter it manually."
         case .empty:
-            return "Select some text first, then press the shortcut again."
+            return "No editable text found. Click inside a text field or select text and try again."
         case .clipboard:
             return "Assist could not preserve or verify the clipboard. Try again or copy the text manually."
         case .timedOut:
