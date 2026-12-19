@@ -36,7 +36,7 @@ struct ChatReply: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
-            Text(verbatim: turn.commandLabel ?? turn.prompt)
+            Text(verbatim: turn.prompt)
                 .foregroundStyle(.secondary).textSelection(.enabled).lineSpacing(3)
                 .padding(.leading, 10)
                 .overlay(alignment: .leading) {

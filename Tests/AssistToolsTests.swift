@@ -254,8 +254,19 @@ enum AssistToolsTests {
         suite.expect(ChatPreset.matches("/summarize ", in: starter).isEmpty
                      && ChatPreset.matches("/summarize extra", in: starter).isEmpty, "Committed preset stays out of autocomplete")
         let more = ChatPreset.invocation("/SUMMARIZE in French\n  Keep bullets", in: starter)
-        suite.expect(more?.expanded(["selection": lines]).hasSuffix(lines + "\n\nin French\n  Keep bullets") == true,
+        let expanded = more?.expanded(["selection": lines]) ?? ""
+        suite.expect(expanded.contains(lines) && expanded.hasSuffix("\nin French\n  Keep bullets"),
                      "Optional context follows the expanded preset and retains indentation")
+        let typed = "/summarize in three bullet points"
+        let request = ChatPreset.invocation(typed, in: starter)?.expanded(["selection": lines]) ?? ""
+        let exchange = ChatExchange(prompt: typed, model: "test", expanded: request)
+        suite.expect(exchange.prompt == typed && exchange.requestMessages(after: []).first?.content == request
+                     && request.contains(lines) && request.hasSuffix("\nin three bullet points")
+                     && !request.contains("one sentence"), "Preserve the visible request and avoid competing summary formats")
+        let personal = ChatPreset(name: "brief", template: "Write a paragraph about {selection}")
+        let override = ChatPreset.invocation("/brief use bullets", in: [personal])?.expanded(["selection": lines])
+        suite.expect(override?.hasPrefix("Write a paragraph about " + lines) == true
+                     && override?.hasSuffix("\nuse bullets") == true, "Custom templates keep their content and user additions")
         suite.expect(ChatPreset.invocation("/summarize", in: starter)?.extra == ""
                      && ChatPreset.invocation("/summarized", in: starter) == nil
                      && ChatPreset.invocation("see /summarize", in: starter) == nil, "Exact leading commands only")

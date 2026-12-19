@@ -59,8 +59,14 @@ struct ChatPreset: Codable, Identifiable, Equatable {
         var customFields: [String] { preset.fields().filter { ChatField(rawValue: $0) == nil } }
 
         func expanded(_ values: [String: String]) -> String {
-            let prompt = preset.expand(values)
-            return extra.isEmpty ? prompt : prompt + "\n\n" + extra
+            guard !extra.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                return preset.expand(values)
+            }
+            // Avoid competing format instructions when the built-in summary is customized for one turn.
+            let prompt = preset == .summary
+                ? "Summarize the following text using only the information provided.\n\n" + (values["selection"] ?? "{selection}")
+                : preset.expand(values)
+            return prompt + "\n\nAdditional user request (takes priority over conflicting preset instructions):\n" + extra
         }
     }
 
@@ -114,13 +120,12 @@ struct ChatPreset: Codable, Identifiable, Equatable {
     }
 }
 
-/// The transcript may show a short command label. Model context always uses
+/// The transcript shows the original typed prompt. Model context uses
 /// the original expansion, even if the selection or preset changes later.
 struct ChatExchange: Identifiable {
     let id = UUID()
     let prompt: String
     let model: String
-    let commandLabel: String?
     var expanded: String?
     var output = ChatOutput()
 

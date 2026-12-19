@@ -164,7 +164,7 @@ final class AssistChat: ObservableObject {
         let search = web
         let clipboard = NSPasteboard.general.changeCount
         let stats = UserDefaults.standard.bool(forKey: "assist.chat.stats")
-        let exchange = Exchange(prompt: prompt, model: library.config.label(ref), commandLabel: command.map { "/" + $0.preset.name })
+        let exchange = Exchange(prompt: prompt, model: library.config.label(ref))
         pending = exchange
         last = Date()
         draft = ""

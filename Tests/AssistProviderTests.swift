@@ -24,12 +24,12 @@ enum AssistProviderTests {
     }
 
     private static func chatContextTests(_ suite: TestSuite) {
-        let first = ChatExchange(prompt: "Use euros.", model: "A", commandLabel: nil,
+        let first = ChatExchange(prompt: "Use euros.", model: "A",
                                  output: ChatOutput(answer: "Understood.", reasoning: "private"))
-        let second = ChatExchange(prompt: "/summarize briefly", model: "A", commandLabel: "/summarize",
+        let second = ChatExchange(prompt: "/summarize briefly", model: "A",
                                   expanded: "Summarize:\nBudget: €80\n\nbriefly",
                                   output: ChatOutput(answer: "€80 available."))
-        let next = ChatExchange(prompt: "Half of that?", model: "B", commandLabel: nil)
+        let next = ChatExchange(prompt: "Half of that?", model: "B")
         let request = next.requestMessages(after: [first, second])
         suite.expect(request.map(\.role) == ["user", "assistant", "user", "assistant", "user"],
                      "Follow-ups preserve both sides in order across model changes")
