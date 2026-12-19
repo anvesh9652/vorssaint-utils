@@ -29,11 +29,11 @@ struct AssistSelectionSettings: View {
                     .disabled(resetting)
                 if resetting { ProgressView().controlSize(.small) }
                 if resetFailed {
-                    Text("Reset failed. Remove Relay Utilities from Accessibility in System Settings and try again.")
+                    Text("Reset failed. Remove \(AppInfo.name) from Accessibility in System Settings and try again.")
                         .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
             }
-            .alert("Reset Accessibility for Relay Utilities?", isPresented: $confirmingReset) {
+            .alert("Reset Accessibility for \(AppInfo.name)?", isPresented: $confirmingReset) {
                 Button(l10n.s.uninstallerCancel, role: .cancel) {}
                 Button("Reset and start over", role: .destructive) {
                     session.close()
@@ -47,10 +47,10 @@ struct AssistSelectionSettings: View {
                     }
                 }
             } message: {
-                Text("All Relay features that use Accessibility will lose access until you allow it again. Other apps and permissions stay unchanged.")
+                Text("All \(AppInfo.name) features that use Accessibility will lose access until you allow it again. Other apps and permissions stay unchanged.")
             }
             if !permissions.accessibility {
-                Text("Accessibility gives Relay broad control of your Mac. Assist uses it to read and replace selected text, or the whole focused field when nothing is selected. Manual cleanup works without it.")
+                Text("Accessibility gives \(AppInfo.name) broad control of your Mac. Assist uses it to read and replace selected text, or the whole focused field when nothing is selected. Manual cleanup works without it.")
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             if permissions.accessibility {
@@ -169,7 +169,7 @@ private struct AssistGuideCard: View {
             HStack {
                 Image(nsImage: NSWorkspace.shared.icon(forFile: url.path))
                     .resizable().frame(width: 30, height: 30)
-                Text("Relay Utilities · Assist").font(.headline)
+                Text("\(AppInfo.name) · Assist").font(.headline)
                 Spacer()
                 Button { AssistGuide.shared.dismiss() } label: {
                     Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
@@ -178,7 +178,7 @@ private struct AssistGuideCard: View {
             if permissions.accessibility {
                 Label(l10n.s.permissionGranted, systemImage: "checkmark.circle.fill")
                     .font(.title2.weight(.semibold)).foregroundStyle(.green)
-                Text("Relay has access. Return to Assist to set your shortcut and try it in TextEdit.")
+                Text("\(AppInfo.name) has access. Return to Assist to set your shortcut and try it in TextEdit.")
                 Button("Return to Assist") {
                     AssistGuide.shared.dismiss()
                     SettingsRouter.shared.page = .assist
@@ -187,10 +187,10 @@ private struct AssistGuideCard: View {
             } else {
                 Text("System Settings → Privacy & Security → Accessibility")
                     .font(.callout).foregroundStyle(.secondary)
-                Text(missing ? "Add the running copy" : "Turn on Relay Utilities").font(.title3.bold())
+                Text(missing ? "Add the running copy" : "Turn on \(AppInfo.name)").font(.title3.bold())
                 Text(missing
                      ? "Drag this app into the list. If dragging is unavailable, click +, choose the app below, then click Open."
-                     : "Find Relay Utilities in the list and turn on its switch. Authenticate with macOS if asked.")
+                     : "Find \(AppInfo.name) in the list and turn on its switch. Authenticate with macOS if asked.")
                 HStack {
                     Image(nsImage: NSWorkspace.shared.icon(forFile: url.path)).resizable().frame(width: 40, height: 40)
                     VStack(alignment: .leading) {
@@ -211,7 +211,7 @@ private struct AssistGuideCard: View {
                 }
                 Divider()
                 HStack {
-                    Text(AssistAccessGate.shared.waitingForReset ? "If access stays on, quit and reopen Relay." : "Waiting for access…").foregroundStyle(.secondary).font(.caption)
+                    Text(AssistAccessGate.shared.waitingForReset ? "If access stays on, quit and reopen \(AppInfo.name)." : "Waiting for access…").foregroundStyle(.secondary).font(.caption)
                     Spacer()
                     Button(l10n.s.permissionOpenSettings) { Permissions.shared.openAccessibilitySettings() }
                 }

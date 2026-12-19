@@ -63,7 +63,7 @@ struct AssistChatSettings: View {
                     Text("1 hour").tag(60)
                     Text("Never").tag(0)
                 }
-                Text("Checked when you reopen Chat. Only one conversation lives in memory. New Chat and quitting Relay clear it.")
+                Text("Checked when you reopen Chat. Only one conversation lives in memory. New Chat and quitting \(AppInfo.name) clear it.")
                     .font(.callout).foregroundStyle(.secondary)
                 Picker("Send with", selection: $command) {
                     Text("Return").tag(false)

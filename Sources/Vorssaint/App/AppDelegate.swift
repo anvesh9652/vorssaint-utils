@@ -194,14 +194,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         // One binding per feature: only available features are touched, so a
         // feature switched off in the hub never even instantiates here.
         FeatureRuntime.shared.syncAtLaunch()
-        #if VORSSAINT_DEVELOPMENT
         if AppFeature.assist.isAvailable, CommandLine.arguments.contains("--show-assist") {
             DispatchQueue.main.async { [weak self] in
                 SettingsRouter.shared.page = .assist
                 self?.openSettingsWindow()
             }
         }
-        #endif
         if !AppFeature.finderNewFile.isAvailable { FinderNewFileService.suspend() }
         if AppFeature.monitorPower.isAvailable, PowerSampler.hasInternalBattery {
             MaxCapacityProbe.shared.refreshIfStale()
