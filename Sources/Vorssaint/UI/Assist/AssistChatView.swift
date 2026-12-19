@@ -31,6 +31,16 @@ struct AssistChatView: View {
     }
 
     var body: some View {
+        ScrollViewReader { scroll in
+            content.onPreferenceChange(ChatHeight.self) { height in
+                DispatchQueue.main.async {
+                    if chat.fitContent(height) { scroll.scrollTo("end", anchor: .bottom) }
+                }
+            }
+        }
+    }
+
+    private var content: some View {
         VStack(spacing: 0) {
             composer.fixedSize(horizontal: false, vertical: true).measureChatHeight()
             Divider()
@@ -47,9 +57,6 @@ struct AssistChatView: View {
             footer.fixedSize(horizontal: false, vertical: true).measureChatHeight()
         }
         .font(.system(size: 15))
-        .onPreferenceChange(ChatHeight.self) { height in
-            DispatchQueue.main.async { chat.fitContent(height) }
-        }
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 17))
         .overlay(RoundedRectangle(cornerRadius: 17).strokeBorder(Color.primary.opacity(0.13)))
         .assistWindowHandles()
@@ -155,16 +162,17 @@ struct AssistChatView: View {
     }
 
     private var transcript: some View {
-        ScrollViewReader { scroll in
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 16) {
-                    ForEach(chat.turns) { turn in ChatReply(turn: turn) }
-                    if let turn = chat.pending { ChatReply(turn: turn, streaming: true) }
-                }.padding(.horizontal, 20).padding(.vertical, 16).measureChatHeight()
-                Color.clear.frame(height: 1).id("end")
-            }
-            .onAppear { scroll.scrollTo("end", anchor: .bottom) }
-            .onChange(of: chat.pending?.output.answer.count) { _, _ in scroll.scrollTo("end", anchor: .bottom) }
+        // Keep one row identity from the first chunk through completion. Only follow
+        // the tail after the window has finished growing for this layout pass.
+        let pending = chat.pending
+        let turns = chat.turns + (pending.map { [$0] } ?? [])
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                ForEach(turns) { turn in
+                    ChatReply(turn: turn, streaming: turn.id == pending?.id)
+                }
+            }.padding(.horizontal, 20).padding(.vertical, 16).measureChatHeight()
+            Color.clear.frame(height: 1).id("end")
         }
     }
 

@@ -129,7 +129,11 @@ final class AssistChat: ObservableObject {
         focus = UUID()
     }
 
-    func fitContent(_ height: CGFloat) { panel?.fitContent(height) }
+    func fitContent(_ height: CGFloat) -> Bool {
+        guard let panel, !panel.inLiveResize else { return false }
+        panel.fitContent(height)
+        return height + 2 > panel.frame.height
+    }
     func resumeFitting() { panel?.resumeFitting() }
 
     func hide() {
