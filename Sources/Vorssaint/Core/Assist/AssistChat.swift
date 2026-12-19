@@ -167,7 +167,7 @@ struct ChatOutput: Equatable {
     var seconds: Double = 0
     var rate: String {
         let count = tokens ?? max(1, (answer + reasoning).utf8.count / 4)
-        return (tokens == nil ? "≈" : "") + String(format: "%.1f tok/s", Double(count) / max(0.01, seconds))
+        return (tokens == nil ? "≈" : "") + String(format: "%.1f tok/s", locale: Locale.current, Double(count) / max(0.01, seconds))
     }
 
     static func split(_ raw: String, reasoning: String) -> Self {

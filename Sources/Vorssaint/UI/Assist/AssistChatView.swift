@@ -89,7 +89,10 @@ struct AssistChatView: View {
             } label: {
                 Image(systemName: chat.web ? "globe" : "plus.circle").font(.system(size: 19))
                     .foregroundStyle(chat.web ? Color.accentColor : Color.secondary)
-            }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().disabled(chat.pending != nil)
+            }.menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .disabled(chat.pending != nil)
                 .help("Commands, web search and inserts").accessibilityLabel("Chat tools")
             if chat.web {
                 Button("Web ×") { chat.web = false }.disabled(chat.pending != nil)
