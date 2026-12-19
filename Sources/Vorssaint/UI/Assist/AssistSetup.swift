@@ -298,7 +298,14 @@ struct AssistToolEditor: View {
                     Picker("Convert to", selection: $draft.target) {
                         Text("JSON").tag("json")
                         Text("YAML").tag("yaml")
+                        Text("CSV").tag("csv")
                     }
+                }
+                if draft.kind == .convert {
+                    Toggle("Use AI if local conversion fails", isOn: Binding(
+                        get: { draft.fallbackToModel == true }, set: { draft.fallbackToModel = $0 }))
+                    Text("Local conversion runs first. With fallback on, unsupported input is sent to the configured model.")
+                        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
                 if draft.kind == .regex { TextField("Regex flavor", text: $draft.target) }
                 if draft.kind != .convert && draft.kind != .spacing {

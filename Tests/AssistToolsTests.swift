@@ -33,10 +33,36 @@ enum AssistToolsTests {
         suite.expect(AssistConversion.local(yaml, target: "json") == AssistConversion.local(json, target: "json"),
                      "Conversion round trip")
         suite.expect(AssistConversion.local("a: &secret value\nb: *secret", target: "json") == nil, "Refuse unknown YAML")
+        let records = "- name: Alpha\n  note: Hello, team\n- name: Beta\n  note: Hi"
+        let csv = AssistConversion.local(records, target: "csv")
+        suite.expect(csv == "name,note\r\nAlpha,\"Hello, team\"\r\nBeta,Hi\r\n", "YAML records become quoted CSV")
+        suite.expect(AssistConversion.local(csv ?? "", target: "json")?.contains("Hello, team") == true,
+                     "Quoted CSV input converts to JSON")
+        suite.expect(AssistConversion.validated("not JSON", target: "json") == nil, "Reject invalid fallback")
+        suite.expect(AssistConversion.local("x,x\n1,2", target: "json") == nil, "Reject duplicate CSV headings")
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let file = folder.appendingPathComponent("tools.json")
         defer { try? FileManager.default.removeItem(at: folder) }
         do {
+            let source = folder.appendingPathComponent("sample.txt")
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try "Read only 👋".write(to: source, atomically: true, encoding: .utf8)
+            let attachment = try AssistDocument.load(source)
+            let history = [AssistMessage(role: "user", content: "Earlier"), AssistMessage(role: "assistant", content: "Answer")]
+            let followUp = try AssistConversation.messages(history: history, question: "Why?", context: attachment.text)
+            suite.expect(followUp.map(\.content).suffix(3) == ["Earlier","Answer","Why?"], "Follow-up retains prior turns")
+            suite.expect(followUp[1].content.hasSuffix("Read only 👋"), "Explicit file context included")
+            let detached = try AssistConversation.messages(history: [], question: "Hello", context: nil)
+            suite.expect(detached.count == 2 && detached.last?.content == "Hello", "New chat drops old context")
+            try Data([0,1,2]).write(to: source)
+            suite.expect((try? AssistDocument.load(source)) == nil, "Reject binary attachments")
+            let memory = folder.appendingPathComponent("answers.json")
+            let answers = (0...12).map { AssistMemory(question: "why?", answer: String($0), favorite: $0 == 12) }
+            let recent = try AssistMemory.store(answers, recent: true, to: memory)
+            suite.expect(recent.count == 11 && recent.first?.favorite == true, "Keep favorites plus ten recent answers")
+            _ = try AssistMemory.store(recent, recent: false, to: memory)
+            let retained = try AssistMemory.load(memory)
+            suite.expect(retained == [answers[12]], "Disabling history removes only non-favorites")
             let first = AssistProvider(name: "Test", baseURL: "http://localhost:1234/v1", model: "demo")
             let legacy = try JSONEncoder().encode(["provider": first])
             var object = try JSONSerialization.jsonObject(with: legacy) as! [String: Any]

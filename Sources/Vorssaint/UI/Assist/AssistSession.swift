@@ -174,6 +174,15 @@ final class AssistSession: ObservableObject {
         panel = window
         window.orderFrontRegardless()
         window.makeKey()
+        setConversationActive(false)
+    }
+
+    func setConversationActive(_ active: Bool) {
+        expiry?.cancel()
+        if source.isEmpty, let panel, let content = panel.contentView {
+            panel.setContentSize(content.fittingSize)
+        }
+        guard !active else { return }
         expiry = Task {
             try? await Task.sleep(for: .seconds(90))
             if !Task.isCancelled && !busy { close() }
@@ -258,6 +267,7 @@ private struct AssistReview: View {
     @ObservedObject private var l10n = L10n.shared
 
     @State private var original = false
+    @State private var asking = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 15) {
@@ -269,13 +279,16 @@ private struct AssistReview: View {
                     Text(session.appName).foregroundStyle(.secondary).lineLimit(1)
                 }
                 Spacer()
+                Button(asking ? "Edit" : "Ask") { asking.toggle() }.disabled(session.busy)
                 Button { settings() } label: { Image(systemName: "gearshape") }
                     .buttonStyle(.plain).foregroundStyle(.secondary).help(l10n.s.menuSettings)
                 Button { session.close() } label: { Image(systemName: "xmark.circle.fill") }
                     .buttonStyle(.plain).foregroundStyle(.secondary).keyboardShortcut(.cancelAction)
                     .help(session.busy ? "Stop" : l10n.s.uninstallerCancel)
             }
-            if !session.source.isEmpty {
+            if asking {
+                AssistAsk(source: session.source).frame(height: 289)
+            } else if !session.source.isEmpty {
                 AssistComposer(command: $command, focusOnOpen: true, run: session.run)
                     .disabled(session.busy)
                 Group {
@@ -291,6 +304,7 @@ private struct AssistReview: View {
             }
         }
         .padding(20).frame(width: 488).fixedSize(horizontal: false, vertical: true)
+        .onChange(of: asking) { _, active in session.setConversationActive(active) }
         .onChange(of: session.result.isEmpty) { _, empty in if empty { original = false } }
     }
 

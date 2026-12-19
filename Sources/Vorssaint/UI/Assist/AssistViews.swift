@@ -47,7 +47,7 @@ struct AssistSettings: View {
                     VStack(alignment: .leading, spacing: 4) {
                         HStack {
                             Text("Assist").font(.title2.bold())
-                            Text("Phase 6.3").font(.caption.weight(.medium)).foregroundStyle(Color.accentColor)
+                            Text("Assist 7").font(.caption.weight(.medium)).foregroundStyle(Color.accentColor)
                         }
                         Text("Choose a tool for selected text, an entire field or a draft in Utilities.")
                             .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
@@ -127,6 +127,7 @@ struct AssistSettings: View {
 
 struct AssistPanel: View {
     @ObservedObject private var library = AssistLibrary.shared
+    @State private var asking = false
     @State private var currentTool: AssistAction?
     @State private var input = ""
     @State private var result = ""
@@ -142,38 +143,43 @@ struct AssistPanel: View {
             HStack {
                 Button(action: close) { Label("Assist", systemImage: "chevron.left").font(.headline) }.buttonStyle(.plain)
                 Spacer()
-                Button(library.routeLabel(currentTool)) {
+                Button(asking ? "Edit" : "Ask") { asking.toggle() }.disabled(work != nil)
+                Button(library.routeLabel(asking ? nil : currentTool)) {
                     SettingsRouter.shared.page = .assist
                     appDelegate()?.openSettingsWindow()
                 }.lineLimit(1).buttonStyle(.link)
             }
-            VStack(alignment: .leading, spacing: 9) {
-                HStack {
-                    Text("Type or paste text").foregroundStyle(.secondary)
-                    Spacer()
-                    Button("Clear") { input = ""; command = AssistCommand(); result = ""; status = ""; currentTool = nil }
-                        .buttonStyle(.link).disabled(work != nil)
-                }
-                TextEditor(text: $input).font(.body).frame(height: 76).padding(5)
-                    .background(.background, in: RoundedRectangle(cornerRadius: 7))
-                    .accessibilityLabel("Input").disabled(work != nil)
-                AssistComposer(command: $command, focusOnOpen: false, run: run).disabled(work != nil)
-                if command.browsing { AssistMatches(command: $command).frame(height: 114) }
-                else {
+            if asking {
+                AssistAsk(source: input).frame(height: 328).panelCard()
+            } else {
+                VStack(alignment: .leading, spacing: 9) {
                     HStack {
-                        Text(status.isEmpty ? "Preview" : status).font(.caption).foregroundStyle(.secondary)
+                        Text("Type or paste text").foregroundStyle(.secondary)
                         Spacer()
-                        if work != nil { Button("Stop") { stop() } }
-                        else {
-                            if !result.isEmpty { Toggle("Diff", isOn: $diff).toggleStyle(.button).controlSize(.small) }
-                            Button("Copy") { copy(result) }.disabled(result.isEmpty).buttonStyle(.borderedProminent)
-                        }
+                        Button("Clear") { input = ""; command = AssistCommand(); result = ""; status = ""; currentTool = nil }
+                            .buttonStyle(.link).disabled(work != nil)
                     }
-                    ScrollView {
-                        AssistComparedText(source: input, result: result, enabled: diff && work == nil && !result.isEmpty).padding(8)
-                    }.frame(height: 82).background(Color.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
-                }
-            }.panelCard()
+                    TextEditor(text: $input).font(.body).frame(height: 76).padding(5)
+                        .background(.background, in: RoundedRectangle(cornerRadius: 7))
+                        .accessibilityLabel("Input").disabled(work != nil)
+                    AssistComposer(command: $command, focusOnOpen: false, run: run).disabled(work != nil)
+                    if command.browsing { AssistMatches(command: $command).frame(height: 114) }
+                    else {
+                        HStack {
+                            Text(status.isEmpty ? "Preview" : status).font(.caption).foregroundStyle(.secondary)
+                            Spacer()
+                            if work != nil { Button("Stop") { stop() } }
+                            else {
+                                if !result.isEmpty { Toggle("Diff", isOn: $diff).toggleStyle(.button).controlSize(.small) }
+                                Button("Copy") { copy(result) }.disabled(result.isEmpty).buttonStyle(.borderedProminent)
+                            }
+                        }
+                        ScrollView {
+                            AssistComparedText(source: input, result: result, enabled: diff && work == nil && !result.isEmpty).padding(8)
+                        }.frame(height: 82).background(Color.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+                    }
+                }.panelCard()
+            }
         }
         .onChange(of: input) { result = ""; status = "" }
         .onDisappear { stop(); input = ""; command = AssistCommand() }

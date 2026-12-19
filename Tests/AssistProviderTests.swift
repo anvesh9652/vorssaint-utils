@@ -16,7 +16,7 @@ enum AssistProviderTests {
 
     private static func defaultActionTests(_ suite: TestSuite) {
         let actions = AssistDefaults.actions
-        suite.expect(actions.count == 14 && Set(actions.map(\.id)).count == actions.count, "Stable distinct built-ins")
+        suite.expect(actions.count == 15 && Set(actions.map(\.id)).count == actions.count, "Stable distinct built-ins")
         suite.expect(actions.first?.instruction == AssistDefaults.polish, "Polish is ready to pin")
         suite.expect(actions.allSatisfy { $0.mode == .preview && $0.shortcut == nil }, "No automatic edits or shortcuts")
         suite.expect(actions.filter(\.pinned).count == 4, "Compact pinned set")

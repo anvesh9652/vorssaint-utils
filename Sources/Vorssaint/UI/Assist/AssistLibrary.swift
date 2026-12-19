@@ -139,6 +139,10 @@ final class AssistLibrary: ObservableObject {
     /// Settings examples, panel actions and shortcuts use the same routing policy.
     func run(_ tool: AssistAction, input: String, keepIndentation: Bool,
              update: @escaping @MainActor (String) -> Void) async throws -> String {
+        if tool.kind == .convert, let value = await AssistConversion.convert(input, target: tool.target) {
+            try Task.checkCancellation()
+            return value
+        }
         if !tool.usesModel {
             return try await tool.run(input: input, provider: nil, keepIndentation: keepIndentation, update: update)
         }
@@ -169,6 +173,26 @@ final class AssistLibrary: ObservableObject {
             }
         }
         throw AssistFailure("No available model. Check active providers and the default in Assist → Models.")
+    }
+
+    func ask(_ messages: [AssistMessage], using ref: AssistModelRef,
+             update: @escaping @MainActor (String) -> Void) async throws -> String {
+        refresh(ref.providerID)
+        await loading[ref.providerID]?.value
+        try Task.checkCancellation()
+        guard config.defaultModel == ref, let provider = config.resolve(ref, in: models) else {
+            throw AssistFailure("Choose an available default model in Assist settings.")
+        }
+        do {
+            return try await AssistClient.complete(provider, messages: messages, onUpdate: update)
+        } catch let error as AssistProviderError {
+            if error.denied, config.provider(ref.providerID)?.keyID == provider.keyID {
+                invalidate(ref.providerID)
+                issues[ref.providerID] = "Access denied. Check the API key."
+                checked[ref.providerID] = Date()
+            }
+            throw error
+        }
     }
 
     var mainShortcut: String {
