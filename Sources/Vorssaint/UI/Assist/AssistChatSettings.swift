@@ -11,11 +11,10 @@ struct AssistChatSettings: View {
     @AppStorage("assist.chat.command") private var command = false
     @AppStorage("assist.chat.stats") private var stats = false
     @AppStorage("assist.chat.reasoning") private var reasoning = true
-    @AppStorage("assist.chat.system") private var system = ""
     @AppStorage("assist.chat.tools") private var tools = false
     @AppStorage("assist.chat.autoCopy") private var autoCopy = false
     private enum Tab: String, CaseIterable {
-        case general = "General", prompt = "System prompt", commands = "Commands", tools = "Tools"
+        case general = "General", commands = "Presets", tools = "Tools"
     }
     @State private var tab = Tab.general
     @State private var editing: ChatPreset?
@@ -28,7 +27,6 @@ struct AssistChatSettings: View {
             Form {
                 switch tab {
                 case .general: general
-                case .prompt: prompt
                 case .commands: commands
                 case .tools: toolSettings
                 }
@@ -81,22 +79,6 @@ struct AssistChatSettings: View {
         }
     }
 
-    private var prompt: some View {
-        Group {
-            Section("System prompt") {
-                TextField("Optional instructions for new chats", text: $system, axis: .vertical)
-                    .lineLimit(3...10).textFieldStyle(.roundedBorder)
-                Text("Resolved on the first send of a new chat. Leave blank for ordinary conversation.")
-                    .foregroundStyle(.secondary)
-                ChatFieldList(text: $system)
-                if system.contains("{selection}") || system.contains("{clipboard}") {
-                    Label("This sends private text with the conversation, including when you switch providers.",
-                          systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
-                }
-            }
-        }
-    }
-
     private var toolSettings: some View {
         Group {
             Section("Tool calling") {
@@ -112,28 +94,32 @@ struct AssistChatSettings: View {
 
     private var commands: some View {
         Group {
-            Section("Chat commands") {
-                Text("Type / in Chat to insert a prompt. Use {{topic}} for a field, {{date}} or {{time}} for local values. Review the draft before sending.")
-                    .foregroundStyle(.secondary)
-                ForEach(chat.presets) { preset in
-                    Button { editing = preset } label: {
-                        HStack {
-                            Text("/" + preset.name).fontWeight(.medium)
-                            Text(preset.template).lineLimit(1).foregroundStyle(.secondary)
-                            Spacer()
-                            Image(systemName: "pencil")
-                        }.contentShape(Rectangle())
-                    }.buttonStyle(.plain)
-                }
-                if let draft = editing {
+            if let draft = editing {
+                Section("Slash command") {
                     ChatPresetEditor(draft: draft) { editing = nil }.id(draft.id)
-                } else {
-                    Button("Add command") { editing = ChatPreset(name: "", template: "") }
+                }
+            } else {
+                Section("Prompt presets") {
+                    HStack {
+                        Text("Type / in Chat to choose a preset. Review the draft before sending.")
+                            .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        Spacer()
+                        Button("New preset") { editing = ChatPreset(name: "", template: "") }
+                    }
+                    ForEach(chat.presets) { preset in
+                        Button { editing = preset } label: {
+                            HStack {
+                                Text("/" + preset.name).fontWeight(.medium)
+                                Text(preset.template).lineLimit(1).foregroundStyle(.secondary)
+                                Spacer()
+                                Image(systemName: "pencil")
+                            }.contentShape(Rectangle())
+                        }.buttonStyle(.plain)
+                    }
                 }
             }
         }
     }
-
 }
 
 private struct ChatPresetEditor: View {
@@ -144,10 +130,16 @@ private struct ChatPresetEditor: View {
     var body: some View {
         let name = draft.name.trimmingCharacters(in: .whitespacesAndNewlines)
         let duplicate = chat.presets.contains { $0.id != draft.id && $0.name.caseInsensitiveCompare(name) == .orderedSame }
-        VStack(alignment: .leading) {
-            TextField("Command name without /", text: $draft.name)
-            TextField("Prompt with optional {{fields}}", text: $draft.template, axis: .vertical).lineLimit(3...10)
-            ChatFieldList(text: $draft.template)
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("/").font(.headline).foregroundStyle(.secondary)
+                TextField("Command name", text: $draft.name)
+            }
+            Text("Prompt").font(.headline)
+            TextField("Explain {selection} for {{audience}}", text: $draft.template, axis: .vertical)
+                .lineLimit(4...10).textFieldStyle(.roundedBorder)
+            Text("Click a placeholder below to append it. Use {{audience}} or another custom field to ask for a value each time.")
+                .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if duplicate { Text("Choose a unique name.").foregroundStyle(.orange) }
             HStack {
                 if chat.presets.contains(where: { $0.id == draft.id }) {
@@ -163,6 +155,8 @@ private struct ChatPresetEditor: View {
                 }.disabled(duplicate || !name.contains(where: { $0.isLetter || $0.isNumber }) || name.contains("/")
                            || draft.template.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
+            Divider()
+            ChatFieldList(text: $draft.template)
         }
     }
 }
@@ -188,7 +182,7 @@ private struct ChatToolToggle: View {
 
 private struct ChatFieldList: View {
     @Binding var text: String
-    @State private var open = false
+    @State private var open = true
 
     var body: some View {
         DisclosureGroup("Insert a placeholder", isExpanded: $open) {

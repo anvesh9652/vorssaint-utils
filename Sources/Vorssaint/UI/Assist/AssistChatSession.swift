@@ -48,7 +48,6 @@ final class AssistChat: ObservableObject {
     private var last: Date?
     private var panel: ChatWindow?
     private var origin: NSRunningApplication?
-    private var systemPrompt: String?
     private var insertion: Task<Void, Never>?
 
     func values(for template: ChatPreset, model: String?) async throws -> [String: String] {
@@ -162,7 +161,6 @@ final class AssistChat: ObservableObject {
 
     func reset() {
         insertion?.cancel()
-        systemPrompt = nil
         task?.cancel()
         task = nil
         turns = []
@@ -189,9 +187,8 @@ final class AssistChat: ObservableObject {
         let library = AssistLibrary.shared
         guard let ref = model ?? library.config.defaultModel else { error = "Choose a Chat model below."; return }
         insertion?.cancel()
-        let history = turns.flatMap(\.messages) + [AssistMessage(role: "user", content: prompt)]
+        let messages = turns.flatMap(\.messages) + [AssistMessage(role: "user", content: prompt)]
         let search = web
-        let system = ChatPreset(name: "", template: UserDefaults.standard.string(forKey: "assist.chat.system") ?? "")
         let clipboard = NSPasteboard.general.changeCount
         let stats = UserDefaults.standard.bool(forKey: "assist.chat.stats")
         let exchange = Exchange(prompt: prompt, model: library.config.label(ref))
@@ -201,11 +198,7 @@ final class AssistChat: ObservableObject {
         error = ""
         task = Task {
             do {
-                let context: String
-                if let systemPrompt { context = systemPrompt }
-                else { context = system.expand(try await values(for: system, model: ref.model)) }
                 try Task.checkCancellation()
-                let messages = context.isEmpty ? history : [AssistMessage(role: "system", content: context)] + history
                 let result = try await library.chat(messages, using: ref, web: search, stats: stats) { output in
                     guard !Task.isCancelled, self.pending?.id == exchange.id else { return }
                     self.pending?.output = output
@@ -214,7 +207,6 @@ final class AssistChat: ObservableObject {
                 var completed = exchange
                 completed.output = result
                 turns.append(completed)
-                systemPrompt = context
                 if UserDefaults.standard.bool(forKey: "assist.chat.autoCopy"), clipboard == NSPasteboard.general.changeCount {
                     ChatCopy.copy(result.answer)
                 }
