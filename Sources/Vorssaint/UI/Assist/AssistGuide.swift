@@ -8,6 +8,7 @@ struct AssistSelectionSettings: View {
     @ObservedObject private var permissions = Permissions.shared
     @ObservedObject private var l10n = L10n.shared
     @ObservedObject private var session = AssistSession.shared
+    @State private var demand = UUID()
     @State private var confirmingReset = false
     @State private var resetting = false
     @State private var resetFailed = false
@@ -56,6 +57,10 @@ struct AssistSelectionSettings: View {
                 Text("Accessibility gives Relay broad control of your Mac. Assist uses it to read and replace selected text, or the whole focused field when nothing is selected. Manual cleanup works without it.")
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
+            if !session.lastFailure.isEmpty {
+                Text(session.lastFailure).font(.caption).foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             Toggle(l10n.s.quickToolShortcutToggle, isOn: $enabled)
                 .onChange(of: enabled) { _, _ in session.sync() }
             if enabled {
@@ -70,6 +75,8 @@ struct AssistSelectionSettings: View {
             }
         } header: {
             Text("Text in other apps")
+                .onAppear { permissions.setActivePermissionSurface(demand, visible: true) }
+                .onDisappear { permissions.setActivePermissionSurface(demand, visible: false) }
         }
     }
 }
@@ -169,7 +176,7 @@ private struct AssistGuideCard: View {
                 }
                 Divider()
                 HStack {
-                    Text("Waiting for access…").foregroundStyle(.secondary).font(.caption)
+                    Text(AssistAccessGate.shared.waitingForReset ? "If access stays on, quit and reopen Relay." : "Waiting for access…").foregroundStyle(.secondary).font(.caption)
                     Spacer()
                     Button(l10n.s.permissionOpenSettings) { Permissions.shared.openAccessibilitySettings() }
                 }

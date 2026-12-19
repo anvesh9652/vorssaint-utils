@@ -12,6 +12,18 @@ func runAssistSelectionTests(_ suite: TestSuite) {
                  "Recognize rebranded Chromium frameworks")
     suite.expect(!AssistSelectionRules.chromiumFramework("Sparkle.framework", hasSwiftShader: { false }),
                  "Avoid Chromium retries for native apps")
+    let gate = AssistAccessGate()
+    let originalGrant = gate.ticket
+    gate.beginReset()
+    suite.expect(gate.blocked && !gate.observe(true, ticket: gate.ticket), "Reset immediately blocks actions")
+    gate.finishReset(success: true)
+    suite.expect(!gate.observe(true, ticket: originalGrant), "Reject pre-reset probes")
+    let stale = gate.ticket
+    suite.expect(!gate.observe(true, ticket: stale), "A stale positive after reset is not a new grant")
+    suite.expect(!gate.observe(false, ticket: stale) && gate.blocked, "Revocation stays blocked")
+    suite.expect(!gate.observe(true, ticket: stale), "Late positive cannot undo revocation")
+    suite.expect(gate.observe(true, ticket: gate.ticket) && !gate.blocked, "Allow a verified regrant")
+    suite.expect(!gate.observe(false, ticket: gate.ticket) && gate.blocked, "External denial blocks actions")
     let caret = NSRange(location: 2, length: 0)
     let selected = NSRange(location: 0, length: 5)
 

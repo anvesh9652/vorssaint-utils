@@ -3,6 +3,51 @@
 
 import Foundation
 
+/// A successful reset must be followed by a negative observation before
+/// accepting another positive result. Discard probes begun before revocation.
+final class AssistAccessGate: @unchecked Sendable {
+    static let shared = AssistAccessGate()
+    private let lock = NSLock()
+    private var generation = 0
+    private var resetting = false
+    private var awaitingDenial = false
+    private var denied = false
+
+    var ticket: Int { lock.withLock { generation } }
+    var blocked: Bool { lock.withLock { resetting || awaitingDenial || denied } }
+    var waitingForReset: Bool { lock.withLock { awaitingDenial } }
+
+    func beginReset() {
+        lock.withLock {
+            generation += 1
+            resetting = true
+        }
+    }
+
+    func finishReset(success: Bool) {
+        lock.withLock {
+            generation += 1
+            resetting = false
+            if success { awaitingDenial = true }
+        }
+    }
+
+    @discardableResult
+    func observe(_ granted: Bool, ticket: Int) -> Bool {
+        lock.withLock {
+            guard !resetting, ticket == generation else { return false }
+            if !granted {
+                if !denied || awaitingDenial { generation += 1 }
+                awaitingDenial = false
+                denied = true
+            } else if !awaitingDenial {
+                denied = false
+            }
+            return !denied && !awaitingDenial
+        }
+    }
+}
+
 enum AssistSelectionRules {
     static func chromiumFramework(_ name: String, hasSwiftShader: () -> Bool) -> Bool {
         guard name.hasSuffix(".framework") else { return false }

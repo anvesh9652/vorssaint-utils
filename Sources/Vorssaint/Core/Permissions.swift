@@ -54,6 +54,7 @@ final class Permissions: ObservableObject {
         case granted, denied, undetermined, unknown
     }
 
+    private var checkingAccess = false
     private var activePermissionTimer: Timer?
     private var activationObserver: NSObjectProtocol?
     private var defaultsObserver: NSObjectProtocol?
@@ -125,7 +126,7 @@ final class Permissions: ObservableObject {
     func setActivePermissionSurface(_ id: UUID, visible: Bool) {
         if visible {
             permissionSurfaceDemands.insert(id)
-            refreshActivePermissions()
+            refreshActivePermissions(confirm: true)
         } else {
             permissionSurfaceDemands.remove(id)
         }
@@ -134,7 +135,7 @@ final class Permissions: ObservableObject {
 
     /// Full refresh including Full Disk Access. Runs at launch and on activation.
     func refresh() {
-        refreshActivePermissions()
+        refreshActivePermissions(confirm: true)
         refreshNotificationPermission()
         refreshCameraPermission()
         if !requestingCalendar {
@@ -206,17 +207,56 @@ final class Permissions: ObservableObject {
         }
     }
 
-    /// Accessibility and Screen Recording only — free, side-effect-free checks
-    /// suitable for frequent polling.
-    private func refreshActivePermissions() {
-        let ax = AXIsProcessTrusted()
+    /// Poll without prompting. Revalidate positive results on activation or
+    /// while changing settings, without launching a helper on every idle tick.
+    private func refreshActivePermissions(confirm: Bool = false) {
         let sr = CGPreflightScreenCaptureAccess()
         DispatchQueue.main.async {
-            if self.accessibility != ax { self.accessibility = ax }
             if self.screenRecording != sr { self.screenRecording = sr }
-            // A flip can change which cadence applies (e.g. the last grant
-            // landed while the app was in the background).
+            let gate = AssistAccessGate.shared
+            if !AXIsProcessTrusted() {
+                gate.observe(false, ticket: gate.ticket)
+                self.publishAccessibility(false)
+            } else if !self.checkingAccess {
+                // A running client may retain its old trust after a change.
+                // Confirm from a fresh process while the user manages access.
+                let settings = NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "com.apple.systempreferences"
+                if !self.accessibility || gate.blocked || settings || confirm {
+                    self.checkingAccess = true
+                    Task { @MainActor in
+                        _ = await self.verifyAccessibility()
+                        self.checkingAccess = false
+                    }
+                }
+            }
             self.scheduleActivePermissionPolling()
+        }
+    }
+
+    @MainActor
+    func verifyAccessibility() async -> Bool {
+        let gate = AssistAccessGate.shared
+        let ticket = gate.ticket
+        guard AXIsProcessTrusted(), let path = Bundle.main.executablePath else {
+            gate.observe(false, ticket: ticket)
+            publishAccessibility(false)
+            return false
+        }
+        let status = await Task.detached(priority: .userInitiated) {
+            Shell.run(path, ["--check-accessibility"], timeout: 2).status
+        }.value
+        guard ticket == gate.ticket else { return false }
+        let live = AXIsProcessTrusted()
+        let valid = status == 0 || status == 1
+        let granted = valid && gate.observe(status == 0 && live, ticket: ticket)
+        publishAccessibility(granted)
+        return granted
+    }
+
+    private func publishAccessibility(_ granted: Bool) {
+        if accessibility != granted {
+            accessibility = granted
+            scheduleActivePermissionPolling()
         }
     }
 
@@ -290,6 +330,10 @@ final class Permissions: ObservableObject {
             afterReset?(false)
             return
         }
+        if kind == .accessibility {
+            AssistAccessGate.shared.beginReset()
+            publishAccessibility(false)
+        }
         let service = kind == .accessibility ? "Accessibility" : "ScreenCapture"
         // Off the main thread through the bounded runner, like
         // `SelfUninstall.resetTCC`: a stuck tccutil must not hang the UI. The
@@ -299,6 +343,9 @@ final class Permissions: ObservableObject {
             let result = Shell.run("/usr/bin/tccutil", ["reset", service, bundleID])
             DispatchQueue.main.async {
                 guard let self else { return }
+                if kind == .accessibility {
+                    AssistAccessGate.shared.finishReset(success: result.status == 0)
+                }
                 self.refreshActivePermissions()
                 if let afterReset {
                     afterReset(result.status == 0)

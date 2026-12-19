@@ -2,6 +2,12 @@
 // Copyright (C) 2026 Vorssaint
 
 import AppKit
+import ApplicationServices
+
+// Check the same signed executable without initializing the app or prompting.
+if CommandLine.arguments.dropFirst().elementsEqual(["--check-accessibility"]) {
+    exit(AXIsProcessTrusted() ? 0 : 1)
+}
 
 // Select backup mode before cleanup and diagnostic arguments can act. Invalid
 // backup commands must leave files, input mappings and recovery journals alone.

@@ -38,7 +38,7 @@ struct AssistSelectionAccessibility {
 
     func requireFrontmost() throws {
         try check()
-        guard AXIsProcessTrusted() else { throw AssistSelectionError.permission }
+        guard !AssistAccessGate.shared.blocked, AXIsProcessTrusted() else { throw AssistSelectionError.permission }
         guard !IsSecureEventInputEnabled() else { throw AssistSelectionError.protected }
         guard !app.isTerminated, app.processIdentifier != ProcessInfo.processInfo.processIdentifier,
               NSWorkspace.shared.frontmostApplication?.processIdentifier == app.processIdentifier else {
@@ -70,7 +70,7 @@ struct AssistSelectionAccessibility {
     }
 
     func discover() throws -> AssistSelectionFocus {
-        guard AXIsProcessTrusted() else { throw AssistSelectionError.permission }
+        guard !AssistAccessGate.shared.blocked, AXIsProcessTrusted() else { throw AssistSelectionError.permission }
         try requireFrontmost()
         var raw = focusedElement()
         try checkProtected(raw)

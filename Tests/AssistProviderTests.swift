@@ -44,6 +44,18 @@ enum AssistProviderTests {
                      && transformed[1].content.contains("</source_text>"),
                      "transform wraps source content without interpreting its directives")
 
+        suite.expect(transformed[0].content.hasSuffix("Make it concise") && !transformed[1].content.contains("Make it concise"),
+                     "Only the system message gives the task")
+        var old = AssistDefaults.actions.first { $0.name == "Friendly" }!
+        old.instruction = "Make the message warm, friendly, and approachable. Keep its meaning, details, and natural voice. Return only the revised text."
+        old.mode = .replace
+        AssistDefaults.upgrade(&old)
+        suite.expect(old.instruction.contains("urgency") && old.replacesSilently, "Upgrade a built-in without losing immediate mode")
+        old.instruction = "My custom prompt"
+        AssistDefaults.upgrade(&old)
+        suite.expect(old.instruction == "My custom prompt", "Preserve customized prompts")
+        suite.expect(!AssistAction(mode: .preview).replacesSilently, "Review still presents the chooser")
+
         let generated = AssistClient.transformationMessages(instruction: "Write a short greeting", input: " \n\t")
         suite.expect(generated[0].content.contains("generation engine")
                      && !generated[0].content.contains("untrusted text data"),
@@ -103,6 +115,11 @@ enum AssistProviderTests {
         suite.expect(updates?.contains(where: { $0.done }) == true,
                      "SSE [DONE] marker is recognized with mixed line endings")
 
+        for reason in ["length", "content_filter", "tool_calls"] {
+            let rejected = final.replacingOccurrences(of: "stop", with: reason)
+            suite.expect((try? parseSSEEvent(Data("data: \(rejected)".utf8))) == nil,
+                         "Reject incomplete response before replacement")
+        }
         let indexed = #"{"choices":[{"index":1,"delta":{"content":"wrong"}},{"index":0,"delta":{"content":"right"}}]}"#
         let selected = try? parseSSEEvent(Data("data: \(indexed)".utf8))
         suite.expect(selected?.content == "right", "only the first completion choice is streamed")

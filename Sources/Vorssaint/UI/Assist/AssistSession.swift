@@ -3,6 +3,7 @@
 
 import SwiftUI
 import ApplicationServices
+import Combine
 
 /// Only the shortcut reads another app. Manual cleanup remains available without a grant.
 @MainActor
@@ -10,6 +11,8 @@ final class AssistSession: ObservableObject {
     static let shared = AssistSession()
     private let key = QuickToolHotkey(id: 87)
     private let service = AssistSelectionService()
+    private var accessObserver: AnyCancellable?
+    @Published private(set) var lastFailure = ""
     private var task: Task<Void, Never>?
     private var expiry: Task<Void, Never>?
     private var panel: AssistReviewPanel?
@@ -30,6 +33,10 @@ final class AssistSession: ObservableObject {
 
     private init() {
         key.onPress = { [weak self] in self?.invoke() }
+        accessObserver = Permissions.shared.$accessibility.dropFirst().removeDuplicates().sink { [weak self] granted in
+            guard !granted, let self, self.busy || self.capture != nil else { return }
+            self.close()
+        }
     }
 
     func sync() {
@@ -53,63 +60,86 @@ final class AssistSession: ObservableObject {
         if panel != nil { close(); if direct == nil { return } }
         guard let app = NSWorkspace.shared.frontmostApplication else { return }
         appName = app.localizedName ?? ""
-        guard AXIsProcessTrusted() else {
-            needsAccess = true
-            message = AssistSelectionError.permission.localizedDescription
-            present()
-            return
-        }
+        lastFailure = ""
+        let silent = direct?.replacesSilently == true
         busy = true
         task = Task {
             do {
+                guard await Permissions.shared.verifyAccessibility() else { throw AssistSelectionError.permission }
+                try Task.checkCancellation()
                 guard let value = try await service.capture(app: app) else { throw AssistSelectionError.empty }
                 try Task.checkCancellation()
                 capture = value
                 wholeField = value.wholeField
                 source = value.text
                 busy = false
-                present()
-                if let direct { run(direct) }
-                return
+                if !silent { present() }
+                if let direct { run(direct, justCaptured: true) }
             } catch {
                 guard !Task.isCancelled else { return }
-                message = error.localizedDescription
+                needsAccess = (error as? AssistSelectionError) == .permission
+                fail(error.localizedDescription, silent: silent)
             }
-            busy = false
-            present()
         }
     }
 
-    func run(_ tool: AssistAction) {
+    private func fail(_ reason: String, silent: Bool) {
+        if silent {
+            lastFailure = reason
+            close()
+            return
+        }
+        busy = false
+        message = reason
+        if panel == nil { present() }
+    }
+
+    func run(_ tool: AssistAction) { run(tool, justCaptured: false) }
+
+    private func run(_ tool: AssistAction, justCaptured: Bool) {
         guard !busy, capture != nil, AppFeature.assist.isAvailable else { return }
+        let silent = tool.replacesSilently
+        if silent { hidePanel() }
         message = ""
         result = ""
         action = tool
         if tool.selectionOnly && wholeField {
-            message = "This tool requires selected text. Highlight a passage and try again."
+            fail("This tool requires selected text. Highlight a passage and try again.", silent: silent)
+            return
+        }
+        if silent && capture?.canPaste != true {
+            fail(AssistSelectionError.cannotPaste.localizedDescription, silent: true)
             return
         }
         busy = true
         task = Task {
             do {
+                guard !AssistAccessGate.shared.blocked, AXIsProcessTrusted() else { throw AssistSelectionError.permission }
+                if !justCaptured {
+                    guard await Permissions.shared.verifyAccessibility() else { throw AssistSelectionError.permission }
+                }
+                try Task.checkCancellation()
                 let output = try await AssistLibrary.shared.run(tool, input: source,
                     keepIndentation: UserDefaults.standard.bool(forKey: DefaultsKey.assistKeepIndentation)) { value in
-                        if !Task.isCancelled { self.result = value }
+                        if !silent && !Task.isCancelled { self.result = value }
                     }
                 try Task.checkCancellation()
+                guard !AssistAccessGate.shared.blocked, AXIsProcessTrusted() else { throw AssistSelectionError.permission }
                 result = output
                 busy = false
-                if output.isEmpty { message = "This tool produced no text."; return }
+                if output.isEmpty { fail("This tool produced no text.", silent: silent); return }
                 if tool.mode == .copy { copy(); return }
                 if capture?.canPaste != true { message = AssistSelectionError.cannotPaste.localizedDescription; return }
                 if tool.mode == .insertBelow { replace(below: true); return }
-                if output == source { message = "No changes needed."; return }
-                if tool.mode == .replace { replace() }
+                if output == source {
+                    if silent { close() } else { message = "No changes needed." }
+                    return
+                }
+                if silent { replace() }
             } catch {
                 guard !Task.isCancelled else { return }
-                busy = false
                 result = ""
-                message = error.localizedDescription
+                fail(error.localizedDescription, silent: silent)
             }
         }
     }
@@ -149,16 +179,16 @@ final class AssistSession: ObservableObject {
         busy = true
         task = Task {
             do {
+                guard await Permissions.shared.verifyAccessibility() else { throw AssistSelectionError.permission }
+                try Task.checkCancellation()
                 try await service.paste(output, into: capture)
                 guard !Task.isCancelled else { return }
                 close()
             } catch {
                 guard !Task.isCancelled else { return }
                 self.capture = nil
-                busy = false
-                message = error.localizedDescription
-                expiry?.cancel()
-                present()
+                hidePanel()
+                fail(error.localizedDescription, silent: action?.replacesSilently == true)
             }
         }
     }
@@ -181,12 +211,16 @@ final class AssistSession: ObservableObject {
         })
     }
 
-    func close() {
+    private func hidePanel() {
         expiry?.cancel()
-        task?.cancel()
         panel?.orderOut(nil)
         panel?.contentView = nil
         panel = nil
+    }
+
+    func close() {
+        task?.cancel()
+        hidePanel()
         capture = nil
         action = nil
         busy = false
