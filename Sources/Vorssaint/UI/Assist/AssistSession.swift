@@ -14,6 +14,7 @@ final class AssistSession: ObservableObject {
     private var expiry: Task<Void, Never>?
     private var panel: AssistReviewPanel?
     private var capture: AssistCapture?
+    @Published private(set) var action: AssistAction?
     @Published private(set) var unavailable = false
     @Published private(set) var busy = false
     @Published private(set) var message = ""
@@ -35,19 +36,21 @@ final class AssistSession: ObservableObject {
         let enabled = AppFeature.assist.isAvailable && UserDefaults.standard.bool(forKey: DefaultsKey.assistShortcutEnabled)
         unavailable = !key.sync(enabled: enabled, shortcut: GlobalShortcutRole.assist.savedShortcut,
                                 storageKey: DefaultsKey.assistShortcut)
+        AssistLibrary.shared.sync()
         if !enabled { close() }
         if !AppFeature.assist.isAvailable { AssistGuide.shared.dismiss() }
     }
 
     func suspend() {
         key.unregister()
+        AssistLibrary.shared.suspend()
         close()
         AssistGuide.shared.dismiss()
     }
 
-    private func invoke() {
+    func invoke(_ direct: AssistAction? = nil) {
         guard AppFeature.assist.isAvailable, !ShortcutCapture.isCapturing, !busy else { return }
-        if panel != nil { close(); return }
+        if panel != nil { close(); if direct == nil { return } }
         guard let app = NSWorkspace.shared.frontmostApplication else { return }
         appName = app.localizedName ?? ""
         guard AXIsProcessTrusted() else {
@@ -64,17 +67,51 @@ final class AssistSession: ObservableObject {
                 capture = value
                 wholeField = value.wholeField
                 source = value.text
-                result = AssistSpacing.clean(source, keepIndentation: UserDefaults.standard.bool(
-                    forKey: DefaultsKey.assistKeepIndentation))
-                if result == source { message = "Spacing is already clean." }
-                else if result.isEmpty { message = "The selection contains only spaces." }
-                else if !value.canPaste { message = AssistSelectionError.cannotPaste.localizedDescription }
+                busy = false
+                present()
+                if let direct { run(direct) }
+                return
             } catch {
                 guard !Task.isCancelled else { return }
                 message = error.localizedDescription
             }
             busy = false
             present()
+        }
+    }
+
+    func run(_ tool: AssistAction) {
+        guard !busy, capture != nil, AppFeature.assist.isAvailable else { return }
+        message = ""
+        result = ""
+        action = tool
+        if tool.selectionOnly && wholeField {
+            message = "This tool requires selected text. Highlight a passage and try again."
+            return
+        }
+        busy = true
+        let provider = AssistLibrary.shared.config.provider
+        task = Task {
+            do {
+                let output = try await tool.run(input: source, provider: provider,
+                    keepIndentation: UserDefaults.standard.bool(forKey: DefaultsKey.assistKeepIndentation)) { value in
+                        if !Task.isCancelled { self.result = value }
+                    }
+                try Task.checkCancellation()
+                result = output
+                busy = false
+                if output.isEmpty { message = "This tool produced no text."; return }
+                if tool.mode == .copy { copy(); return }
+                if capture?.canPaste != true { message = AssistSelectionError.cannotPaste.localizedDescription; return }
+                if tool.mode == .insertBelow { replace(below: true); return }
+                if output == source { message = "No changes needed."; return }
+                if tool.mode == .replace { replace() }
+            } catch {
+                guard !Task.isCancelled else { return }
+                busy = false
+                result = ""
+                message = error.localizedDescription
+            }
         }
     }
 
@@ -104,13 +141,16 @@ final class AssistSession: ObservableObject {
         }
     }
 
-    func replace() {
-        guard AppFeature.assist.isAvailable, let capture, canReplace else { return }
+    var canInsert: Bool { capture?.canPaste == true && !busy && !result.isEmpty }
+
+    func replace(below: Bool = false) {
+        guard AppFeature.assist.isAvailable, let capture, (below ? canInsert : canReplace) else { return }
+        let output = below ? AssistAction.inserting(result, below: source) : result
         panel?.orderOut(nil)
         busy = true
         task = Task {
             do {
-                try await service.paste(result, into: capture)
+                try await service.paste(output, into: capture)
                 guard !Task.isCancelled else { return }
                 close()
             } catch {
@@ -149,6 +189,7 @@ final class AssistSession: ObservableObject {
         panel?.contentView = nil
         panel = nil
         capture = nil
+        action = nil
         busy = false
         needsAccess = false
         wholeField = false
@@ -165,6 +206,8 @@ private final class AssistReviewPanel: NSPanel {
 
 private struct AssistReview: View {
     @ObservedObject var session: AssistSession
+    @ObservedObject private var library = AssistLibrary.shared
+    @State private var instruction = ""
     @ObservedObject private var l10n = L10n.shared
 
     var body: some View {
@@ -176,15 +219,30 @@ private struct AssistReview: View {
             }
             if !session.source.isEmpty {
                 excerpt(session.source, label: session.wholeField ? "Entire field" : "Selection", color: .secondary)
+                AssistChoices(run: session.run)
+                    .disabled(session.busy)
+                HStack {
+                    TextField("Custom instruction…", text: $instruction).onSubmit { custom() }
+                    Button { custom() } label: { Image(systemName: "arrow.up.circle.fill") }
+                        .disabled(instruction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        .accessibilityLabel("Run instruction")
+                }.disabled(session.busy)
+                HStack {
+                    if session.busy { ProgressView().controlSize(.small) }
+                    Text(session.action?.name ?? "Choose a tool")
+                    Spacer()
+                    Text(library.config.provider?.model ?? "No model connected")
+                        .lineLimit(1).foregroundStyle(.secondary)
+                }.font(.caption)
                 excerpt(session.result, label: AssistStrings(l10n.language).preview, color: .accentColor)
             }
             if !session.message.isEmpty {
                 Text(session.message).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             HStack {
-                Button(l10n.s.uninstallerCancel) { session.close() }.keyboardShortcut(.cancelAction)
+                Button(session.busy ? "Stop" : l10n.s.uninstallerCancel) { session.close() }.keyboardShortcut(.cancelAction)
                 Spacer()
-                if session.needsAccess {
+                if session.needsAccess || (session.result.isEmpty && !session.busy) {
                     Button(l10n.s.menuSettings) {
                         session.close()
                         SettingsRouter.shared.page = .assist
@@ -192,12 +250,18 @@ private struct AssistReview: View {
                     }
                 } else if !session.result.isEmpty {
                     Button(l10n.s.menuCopy) { session.copy() }.disabled(session.busy)
+                    Button("Insert below") { session.replace(below: true) }.disabled(!session.canInsert)
                     Button(session.wholeField ? "Replace field" : "Replace selection") { session.replace() }
                         .buttonStyle(.borderedProminent).disabled(!session.canReplace)
                 }
             }
         }
-        .padding(18).frame(width: 404).fixedSize(horizontal: false, vertical: true)
+        .padding(18).frame(width: 462).fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func custom() {
+        guard !instruction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        session.run(AssistAction(name: "Custom instruction", instruction: instruction))
     }
 
     private func excerpt(_ text: String, label: String, color: Color) -> some View {
@@ -206,7 +270,7 @@ private struct AssistReview: View {
             ScrollView {
                 Text(verbatim: text).frame(maxWidth: .infinity, alignment: .leading).padding(10)
             }
-            .frame(height: 84)
+            .frame(height: 90)
             .background(color.opacity(0.1), in: RoundedRectangle(cornerRadius: 9))
         }
     }

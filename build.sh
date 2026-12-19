@@ -369,6 +369,7 @@ if (( TEST )); then
         Sources/Vorssaint/Services/Notch/NotchPlaybackCommand.swift
         Sources/Vorssaint/Services/Notch/NotchMusicCommandWriter.swift
         Sources/Vorssaint/Core/Assist/*.swift
+        Sources/Vorssaint/Services/Assist/AssistProvider*.swift
         Sources/Vorssaint/Services/Assist/AssistSelectionRules.swift
         Sources/Vorssaint/Services/Assist/AssistSelectionPasteboard.swift
         Sources/Vorssaint/Core/FeatureCatalog.swift
