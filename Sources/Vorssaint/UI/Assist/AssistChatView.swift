@@ -3,6 +3,19 @@
 
 import SwiftUI
 
+private struct ChatHeight: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value += nextValue() }
+}
+
+private extension View {
+    func measureChatHeight() -> some View {
+        background(GeometryReader { geometry in
+            Color.clear.preference(key: ChatHeight.self, value: geometry.size.height)
+        })
+    }
+}
+
 struct AssistChatView: View {
     @ObservedObject var chat: AssistChat
     @ObservedObject private var library = AssistLibrary.shared
@@ -18,7 +31,7 @@ struct AssistChatView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            composer
+            composer.fixedSize(horizontal: false, vertical: true).measureChatHeight()
             Divider()
             if let preset {
                 fields(preset)
@@ -28,19 +41,22 @@ struct AssistChatView: View {
                 transcript
             } else { Spacer(minLength: 0) }
             if !chat.error.isEmpty {
-                Text(chat.error).foregroundStyle(.orange).font(.callout).padding(10).textSelection(.enabled)
+                Text(chat.error).foregroundStyle(.orange).font(.system(size: 14)).padding(10).textSelection(.enabled).fixedSize(horizontal: false, vertical: true).measureChatHeight()
             }
-            footer
+            footer.fixedSize(horizontal: false, vertical: true).measureChatHeight()
+        }
+        .font(.system(size: 15))
+        .onPreferenceChange(ChatHeight.self) { height in
+            DispatchQueue.main.async { chat.fitContent(height) }
         }
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 17))
         .overlay(RoundedRectangle(cornerRadius: 17).strokeBorder(Color.primary.opacity(0.13)))
         .environment(\.openURL, OpenURLAction { url in
             ["https","http"].contains(url.scheme?.lowercased() ?? "") ? .systemAction : .discarded
         })
-        .onChange(of: chat.draft) { _, text in
+        .onChange(of: chat.draft) { _, _ in
             index = 0
             dismissed = false
-            if text.first == "/" || text.contains("\n") || text.count > 70 { chat.expand() }
         }
     }
 
@@ -53,7 +69,7 @@ struct AssistChatView: View {
                 Button("Insert local date and time") { insert(Date().formatted()) }
                 Button("Insert clipboard text") { insert(NSPasteboard.general.string(forType: .string) ?? "") }
             } label: {
-                Image(systemName: chat.web ? "globe" : "plus.circle").font(.title3)
+                Image(systemName: chat.web ? "globe" : "plus.circle").font(.system(size: 19))
                     .foregroundStyle(chat.web ? Color.accentColor : Color.secondary)
             }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().disabled(chat.pending != nil)
                 .help("Commands, web search and inserts").accessibilityLabel("Chat tools")
@@ -64,18 +80,18 @@ struct AssistChatView: View {
             ZStack(alignment: .topLeading) {
                 if chat.draft.isEmpty {
                     Text(chat.turns.isEmpty ? "Ask anything, or type / for a command" : "Ask a follow-up…")
-                        .foregroundStyle(.tertiary).allowsHitTesting(false).padding(.top, 2)
+                        .foregroundStyle(.secondary).allowsHitTesting(false).padding(.top, 2)
                 }
                 ChatInput(value: $chat.draft, focus: chat.focus, enabled: chat.pending == nil, handle: handle)
             }.frame(height: chat.draft.contains("\n") || chat.draft.count > 70 ? 72 : 26)
             if chat.pending != nil {
-                Button { chat.stop() } label: { Image(systemName: "stop.circle.fill") }.help("Stop")
+                Button { chat.stop() } label: { Image(systemName: "stop.circle.fill").font(.system(size: 23)) }.help("Stop")
             } else {
-                Button { submit() } label: { Image(systemName: "arrow.up.circle.fill") }
+                Button { submit() } label: { Image(systemName: "arrow.up.circle.fill").font(.system(size: 23)) }
                     .disabled(chat.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || preset != nil)
                     .help("Send")
             }
-        }.font(.system(size: 15)).buttonStyle(.plain).padding(.horizontal, 16).padding(.vertical, 14)
+        }.font(.system(size: 16)).buttonStyle(.plain).padding(.horizontal, 18).padding(.vertical, 16)
     }
 
     private var suggestions: some View {
@@ -94,7 +110,7 @@ struct AssistChatView: View {
                                 .background(i == index ? Color.accentColor.opacity(0.15) : .clear, in: RoundedRectangle(cornerRadius: 8))
                         }.buttonStyle(.plain).id(i)
                     }
-                }.padding(9)
+                }.padding(9).measureChatHeight()
             }.onChange(of: index) { _, i in reader.scrollTo(i) }
         }
     }
@@ -112,18 +128,18 @@ struct AssistChatView: View {
                     Button("Cancel") { preset = nil; chat.focus = UUID() }
                     Button("Insert prompt") { apply(item) }.keyboardShortcut(.defaultAction)
                 }
-            }.padding(16)
+            }.padding(16).measureChatHeight()
         }
     }
 
     private var transcript: some View {
         ScrollViewReader { scroll in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 18) {
+                LazyVStack(alignment: .leading, spacing: 20) {
                     ForEach(chat.turns) { turn in ChatReply(turn: turn) }
                     if let turn = chat.pending { ChatReply(turn: turn, streaming: true) }
-                    Color.clear.frame(height: 1).id("end")
-                }.padding(.horizontal, 18).padding(.top, 14)
+                }.padding(.horizontal, 20).padding(.vertical, 16).measureChatHeight()
+                Color.clear.frame(height: 1).id("end")
             }
             .onAppear { scroll.scrollTo("end", anchor: .bottom) }
             .onChange(of: chat.pending?.output.answer.count) { _, _ in scroll.scrollTo("end", anchor: .bottom) }
@@ -132,29 +148,29 @@ struct AssistChatView: View {
 
     private var footer: some View {
         HStack(spacing: 12) {
-            AssistModelPicker(selection: chat.model ?? library.config.defaultModel, inherits: false) { ref in
+            AssistModelPicker(selection: chat.model ?? library.config.defaultModel, inherits: false, compact: true) { ref in
                 chat.model = ref
                 chat.error = ""
                 chat.focus = UUID()
-            }.disabled(chat.pending != nil).frame(minWidth: 120)
+            }.disabled(chat.pending != nil).frame(minWidth: 120).layoutPriority(1)
                 .help("Changing models sends this conversation to the selected provider on your next message.")
             Spacer(minLength: 0)
-            ViewThatFits {
+            ViewThatFits(in: .horizontal) {
                 Text(command ? "⌘↩ Send    ↩ New line" : "↩ Send    ⇧↩ New line").fixedSize()
-                EmptyView()
+                Color.clear.frame(width: 0, height: 0)
             }
             Button { preset = nil; chat.reset() } label: { Label("New", systemImage: "square.and.pencil") }
-                .keyboardShortcut("n").help("New Chat (⌘N)")
+                .fixedSize().keyboardShortcut("n").help("New Chat (⌘N)")
             Button {
                 chat.hide()
                 chat.settings = true
                 SettingsRouter.shared.page = .assist
                 appDelegate()?.openSettingsWindow()
-            } label: { Image(systemName: "gearshape") }.help("Chat settings")
-            Button { chat.hide() } label: { Image(systemName: "xmark") }.help("Close (Esc)")
-        }.buttonStyle(.plain).font(.caption).foregroundStyle(.secondary)
-            .padding(.horizontal, 16).padding(.vertical, 10).background(Color.primary.opacity(0.035))
-            .clipShape(RoundedRectangle(cornerRadius: 15))
+            } label: { Image(systemName: "gearshape").frame(width: 24, height: 26) }.help("Chat settings")
+            Button { chat.hide() } label: { Image(systemName: "xmark").frame(width: 24, height: 26) }.help("Close (Esc)")
+        }.buttonStyle(.plain).font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
+            .padding(.horizontal, 18).frame(minHeight: 46)
+            .overlay(alignment: .top) { Divider() }
     }
 
     private func insert(_ text: String) {
@@ -247,7 +263,9 @@ private struct ChatInput: NSViewRepresentable {
         view.delegate = context.coordinator
         view.isRichText = false
         view.drawsBackground = false
-        view.font = .systemFont(ofSize: 15)
+        view.font = .systemFont(ofSize: 16)
+        view.isAutomaticSpellingCorrectionEnabled = false
+        view.isAutomaticTextReplacementEnabled = false
         view.isAutomaticQuoteSubstitutionEnabled = false
         view.isAutomaticDashSubstitutionEnabled = false
         view.textContainerInset = NSSize(width: 0, height: 2)

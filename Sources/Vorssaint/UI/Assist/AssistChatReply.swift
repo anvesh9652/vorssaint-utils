@@ -18,7 +18,7 @@ struct ChatCopy: View {
             Self.copy(value)
             copied = true
         } label: {
-            Image(systemName: copied ? "checkmark" : "doc.on.doc").frame(width: 22, height: 20)
+            Image(systemName: copied ? "checkmark" : "doc.on.doc").font(.system(size: 14)).frame(width: 26, height: 24)
         }.buttonStyle(.plain).help(title).accessibilityLabel(title)
             .task(id: copied) {
                 guard copied else { return }
@@ -35,12 +35,12 @@ struct ChatReply: View {
     @AppStorage("assist.chat.reasoning") private var reasoning = true
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(verbatim: turn.prompt).foregroundStyle(.secondary).textSelection(.enabled)
+        VStack(alignment: .leading, spacing: 10) {
+            Text(verbatim: turn.prompt).font(.system(size: 15, weight: .medium)).foregroundStyle(.secondary).textSelection(.enabled)
             if reasoning && !turn.output.reasoning.isEmpty {
                 DisclosureGroup(streaming && turn.output.answer.isEmpty ? "Thinking…" : "Reasoning") {
                     Text(verbatim: turn.output.reasoning).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
-                }.font(.callout).foregroundStyle(.secondary)
+                }.font(.system(size: 14)).foregroundStyle(.secondary)
             }
             if streaming && turn.output.answer.isEmpty {
                 ProgressView().controlSize(.small)
@@ -49,16 +49,16 @@ struct ChatReply: View {
                     render(block)
                 }
                 if turn.output.searchVerified == false {
-                    Text("No web citations returned. Search could not be verified.").font(.caption).foregroundStyle(.orange)
+                    Text("No web citations returned. Search could not be verified.").font(.system(size: 13)).foregroundStyle(.orange)
                 }
                 HStack {
                     Text(turn.model).lineLimit(1)
                     if stats && !streaming { Text(turn.output.rate).monospacedDigit() }
                     Spacer()
                     ChatCopy(value: turn.output.answer, title: "Copy full response")
-                }.font(.caption).foregroundStyle(.secondary)
+                }.font(.system(size: 13)).foregroundStyle(.secondary)
             }
-        }.frame(maxWidth: .infinity, alignment: .leading)
+        }.font(.system(size: 16)).frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func inline(_ value: String) -> Text {
@@ -71,7 +71,7 @@ struct ChatReply: View {
         case .line(let value):
             let heading = value.prefix(while: { $0 == "#" })
             if !heading.isEmpty && value.dropFirst(heading.count).first == " " {
-                inline(String(value.dropFirst(heading.count + 1))).font(heading.count == 1 ? .title3.bold() : .headline)
+                inline(String(value.dropFirst(heading.count + 1))).font(.system(size: heading.count == 1 ? 20 : 18, weight: .semibold))
                     .textSelection(.enabled)
             } else if value.hasPrefix("- ") || value.hasPrefix("* ") {
                 HStack(alignment: .firstTextBaseline) { Text("•"); inline(String(value.dropFirst(2))).textSelection(.enabled) }
@@ -84,9 +84,9 @@ struct ChatReply: View {
                     Text(language.isEmpty ? "Code" : language).lineLimit(1)
                     Spacer()
                     ChatCopy(value: code, title: "Copy code")
-                }.font(.caption).foregroundStyle(.secondary)
+                }.font(.system(size: 13)).foregroundStyle(.secondary)
                 ScrollView(.horizontal) {
-                    Text(verbatim: code).font(.system(.callout, design: .monospaced)).textSelection(.enabled).fixedSize()
+                    Text(verbatim: code).font(.system(size: 15, design: .monospaced)).textSelection(.enabled).fixedSize()
                 }
             }.padding(10).background(Color.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 9))
         case .table(let rows):
@@ -95,14 +95,14 @@ struct ChatReply: View {
                     Text("Table")
                     Spacer()
                     ChatCopy(value: ChatBlock.tsv(rows), title: "Copy table for a spreadsheet")
-                }.font(.caption).foregroundStyle(.secondary)
+                }.font(.system(size: 13)).foregroundStyle(.secondary)
                 ScrollView(.horizontal) {
                     Grid(alignment: .leading, horizontalSpacing: 0, verticalSpacing: 1) {
                         ForEach(rows.indices, id: \.self) { i in
                             GridRow {
                                 ForEach(rows[i].indices, id: \.self) { j in
                                     inline(rows[i][j]).fontWeight(i == 0 ? .semibold : .regular)
-                                        .textSelection(.enabled).padding(7).frame(maxWidth: 300, alignment: .leading)
+                                        .textSelection(.enabled).padding(9).frame(maxWidth: 300, alignment: .leading)
                                 }
                             }.background(Color.primary.opacity(i == 0 ? 0.10 : 0.04))
                         }

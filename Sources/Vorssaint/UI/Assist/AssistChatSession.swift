@@ -3,7 +3,10 @@
 
 import SwiftUI
 
-private final class ChatWindow: NSPanel {
+private final class ChatWindow: NSPanel, NSWindowDelegate {
+    var manuallySized = false
+    func windowWillStartLiveResize(_ notification: Notification) { manuallySized = true }
+
     override var canBecomeKey: Bool { true }
     override func cancelOperation(_ sender: Any?) { AssistChat.shared.hide() }
     override func performClose(_ sender: Any?) { AssistChat.shared.hide() }
@@ -44,7 +47,6 @@ final class AssistChat: ObservableObject {
     private var task: Task<Void, Never>?
     private var last: Date?
     private var panel: ChatWindow?
-    private var expanded = false
 
     private init() {
         let defaults = UserDefaults.standard
@@ -64,6 +66,7 @@ final class AssistChat: ObservableObject {
         AssistLibrary.shared.discover()
         let window = ChatWindow(contentRect: .zero, styleMask: [.nonactivatingPanel, .borderless, .resizable],
                                 backing: .buffered, defer: false)
+        window.delegate = window
         window.title = "Assist Chat"
         window.isReleasedWhenClosed = false
         window.isMovableByWindowBackground = true
@@ -78,10 +81,9 @@ final class AssistChat: ObservableObject {
         window.contentView = host
         panel?.orderOut(nil)
         panel = window
-        expanded = !turns.isEmpty || pending != nil || draft.hasPrefix("/") || !error.isEmpty || draft.count > 70 || draft.contains("\n")
         let width = min(frame.width, 680)
-        let height = min(frame.height, expanded ? 490 : 104)
-        window.contentMinSize = NSSize(width: min(width, 490), height: expanded ? 265 : 104)
+        let height = min(frame.height, turns.isEmpty ? 106 : 260)
+        window.contentMinSize = NSSize(width: min(width, 490), height: 106)
         window.setFrame(NSRect(x: frame.midX - width / 2, y: frame.midY + min(240, frame.height * 0.32) - height,
                                width: width, height: height), display: false)
         window.setFrame(window.constrainFrameRect(window.frame, to: window.screen), display: false)
@@ -89,13 +91,18 @@ final class AssistChat: ObservableObject {
         focus = UUID()
     }
 
-    func expand() {
-        guard !expanded, let panel, let screen = panel.screen else { return }
-        expanded = true
+    /// Keep the composer stationary while replies grow, until the user takes over sizing.
+    func fitContent(_ height: CGFloat) {
+        guard let panel, !panel.inLiveResize, let screen = panel.screen else { return }
         var rect = panel.frame
-        rect.size.height = min(screen.visibleFrame.height, max(490, rect.height))
-        rect.origin.y = max(screen.visibleFrame.minY, panel.frame.maxY - rect.height)
-        panel.contentMinSize.height = 265
+        let minimum = min(max(106, ceil(height) + 2), 230)
+        if panel.contentMinSize.height != minimum { panel.contentMinSize.height = minimum }
+        guard !panel.manuallySized else { return }
+        let visible = screen.visibleFrame
+        let target = min(max(106, ceil(height) + 2), 560, visible.height)
+        guard abs(rect.height - target) >= 1 else { return }
+        rect.origin.y = max(visible.minY, rect.maxY - target)
+        rect.size.height = target
         panel.setFrame(rect, display: true)
     }
 
@@ -111,12 +118,7 @@ final class AssistChat: ObservableObject {
         pending = nil
         draft = ""
         last = nil
-        if let panel, expanded {
-            let frame = panel.frame
-            panel.contentMinSize = NSSize(width: 490, height: 104)
-            panel.setFrame(NSRect(x: frame.minX, y: frame.maxY - 104, width: frame.width, height: 104), display: true)
-            expanded = false
-        }
+        panel?.manuallySized = false
         web = false
         error = ""
         focus = UUID()
@@ -133,7 +135,6 @@ final class AssistChat: ObservableObject {
     func send() {
         let prompt = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !prompt.isEmpty, pending == nil else { return }
-        expand()
         let library = AssistLibrary.shared
         guard let ref = model ?? library.config.defaultModel else { error = "Choose a Chat model below."; return }
         let messages = turns.flatMap(\.messages) + [AssistMessage(role: "user", content: prompt)]

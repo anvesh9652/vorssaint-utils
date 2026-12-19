@@ -83,6 +83,7 @@ struct AssistModelPicker: View {
     @ObservedObject private var library = AssistLibrary.shared
     let selection: AssistModelRef?
     let inherits: Bool
+    var compact = false
     var choose: (AssistModelRef?) -> Void
     @State private var open = false
     @State private var query = ""
@@ -91,11 +92,12 @@ struct AssistModelPicker: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Button { query = ""; open = true } label: {
-                HStack {
+                HStack(spacing: 6) {
                     Image(systemName: "cpu")
                     Text(inherits && selection == nil ? "Use default" : library.config.label(selection)).lineLimit(1)
-                    Spacer()
-                    Image(systemName: "chevron.up.chevron.down").font(.caption)
+                    if !compact { Spacer() }
+                    Image(systemName: "chevron.up.chevron.down").font(.system(size: compact ? 12 : 10, weight: .medium))
+                        .fixedSize()
                 }.contentShape(Rectangle())
             }.buttonStyle(.plain).foregroundStyle(Color.accentColor)
                 .popover(isPresented: $open) { results }
