@@ -93,10 +93,6 @@ final class AssistSelectionService {
         guard current.editable, let original = focus.range, current.range == original else {
             throw AssistSelectionError.cannotPaste
         }
-        guard let paste = ax.menuCommand("v") else {
-            try ax.check()
-            throw AssistSelectionError.cannotPaste
-        }
         try clipboard.save(check: ax.check)
 
         guard let prepared = AssistSelectionRules.replacementRange(original: original, value: current.value,
@@ -129,7 +125,9 @@ final class AssistSelectionService {
         try verify(ax, focus: focus, range: prepared)
         try work.beginMutation()
         try clipboard.write(text)
-        guard ax.isEnabled(paste) else {
+        // AppKit can cache Paste availability when we first query the Edit menu.
+        // Resolve it only once the replacement is available on the pasteboard.
+        guard let paste = ax.menuCommand("v"), ax.isEnabled(paste) else {
             try ax.check()
             throw AssistSelectionError.cannotPaste
         }
