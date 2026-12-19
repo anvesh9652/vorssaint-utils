@@ -8,6 +8,7 @@ import Foundation
 /// Physical bindings are opt-in. Existing Carbon bindings still accept either hand.
 struct AssistBinding: Hashable {
     let codes: Set<Int64>
+    let taps: Int
 
     // Device-dependent bits from IOKit/hidsystem/IOLLEvent.h.
     private static let sides: [(Int64, UInt64, GlobalShortcutModifiers, String)] = [
@@ -23,17 +24,22 @@ struct AssistBinding: Hashable {
         return result
     }
 
-    init(_ keys: Set<Int64>) { codes = keys }
+    init(_ keys: Set<Int64>, taps: Int = 1) { codes = keys; self.taps = taps }
 
     init?(raw: String) {
         guard raw.hasPrefix("physical:") else { return nil }
-        let parts = raw.dropFirst(9).split(separator: "+", omittingEmptySubsequences: false)
+        let tokens = raw.dropFirst(9).split(separator: "*", omittingEmptySubsequences: false)
+        guard tokens.count == 1 || tokens.count == 2 else { return nil }
+        let count = tokens.count == 1 ? 1 : Int(tokens[1]) ?? 0
+        let parts = tokens[0].split(separator: "+", omittingEmptySubsequences: false)
         let keys = Set(parts.compactMap { Int64($0) })
         guard !keys.isEmpty, keys.count == parts.count, keys.allSatisfy({ (0...127).contains($0) }) else { return nil }
+        guard count == 1 || ((2...3).contains(count) && keys.isSubset(of: Self.modifiers)) else { return nil }
+        taps = count
         codes = keys
     }
 
-    var raw: String { "physical:" + codes.sorted().map(String.init).joined(separator: "+") }
+    var raw: String { "physical:" + codes.sorted().map(String.init).joined(separator: "+") + (taps > 1 ? "*"+String(taps) : "") }
     var keys: Set<Int64> { codes.subtracting(Self.modifiers) }
     var flags: Set<Int64> { codes.intersection(Self.modifiers) }
     var generic: GlobalShortcut? {
@@ -49,7 +55,7 @@ struct AssistBinding: Hashable {
         for key in keys.sorted() {
             labels.append(key == 57 ? "Caps Lock" : GlobalShortcut(keyCode: key, modifiers: []).displayString)
         }
-        return labels.joined(separator: " + ")
+        return labels.joined(separator: " + ") + (taps > 1 ? " × " + String(taps) : "")
     }
 
     static func label(_ raw: String) -> String {
@@ -86,5 +92,21 @@ struct AssistModifierTap {
         if peak.isSubset(of: held) { peak = held }
         else if !held.isSubset(of: peak) { used = true }
         return nil
+    }
+}
+
+/// Only delay a shorter binding when the same keys have a longer binding.
+struct AssistTapSequence {
+    static let interval: TimeInterval = 0.42
+    private(set) var current: AssistBinding?
+    private var last: TimeInterval = 0
+
+    mutating func append(_ tap: AssistBinding, at time: TimeInterval) -> AssistBinding {
+        let repeated = current?.codes == tap.codes && time - last <= Self.interval
+        let count = repeated ? min(3, (current?.taps ?? 0) + 1) : 1
+        let next = AssistBinding(tap.codes, taps: count)
+        current = next
+        last = time
+        return next
     }
 }

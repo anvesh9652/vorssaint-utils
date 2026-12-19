@@ -84,7 +84,7 @@ struct AssistSelectionSettings: View {
                         session.sync()
                     }
                 }
-                Text("Press keys together, then release. Left and right modifiers are distinct. A single letter takes over that key in other apps.")
+                Text("Press keys together or tap a modifier up to three times. Left and right modifiers are distinct. A single letter takes over that key in other apps.")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 if session.unavailable {
                     Text(l10n.s.shortcutUnavailable).foregroundStyle(.orange)

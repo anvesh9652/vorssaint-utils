@@ -47,7 +47,7 @@ struct AssistSettings: View {
                     VStack(alignment: .leading, spacing: 4) {
                         HStack {
                             Text("Assist").font(.title2.bold())
-                            Text("Phase 6.2").font(.caption.weight(.medium)).foregroundStyle(Color.accentColor)
+                            Text("Phase 6.3").font(.caption.weight(.medium)).foregroundStyle(Color.accentColor)
                         }
                         Text("Choose a tool for selected text, an entire field or a draft in Utilities.")
                             .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
@@ -73,7 +73,7 @@ struct AssistSettings: View {
                         Label("New tool", systemImage: "plus")
                     }
                 }
-                Text("The first four pins appear in Assist. Use All tools to see the rest.").font(.caption).foregroundStyle(.secondary)
+                Text("Pinned tools appear first when you type / in Assist.").font(.caption).foregroundStyle(.secondary)
                 if !library.problem.isEmpty { Text(library.problem).foregroundStyle(.red) }
                 if !enabled { Text("Enable Global shortcut above to use direct shortcuts.").font(.caption) }
                 ForEach(library.config.ordered.filter { search.isEmpty || $0.name.localizedCaseInsensitiveContains(search) }) { tool in
@@ -125,33 +125,6 @@ struct AssistSettings: View {
     }
 }
 
-struct AssistChoices: View {
-    @ObservedObject private var library = AssistLibrary.shared
-    let run: (AssistAction) -> Void
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 7) {
-                ForEach(library.config.ordered.filter(\.pinned).prefix(4)) { tool in
-                    Button { run(tool) } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: tool.symbol).foregroundStyle(Color.accentColor)
-                            Text(tool.name).lineLimit(1)
-                            if tool.usesModel { Text("AI").font(.caption2).foregroundStyle(.secondary) }
-                            Spacer(minLength: 0)
-                        }
-                        .padding(8).background(Color.secondary.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
-                    }.buttonStyle(.plain).help(tool.detail.isEmpty ? tool.name : tool.detail)
-                }
-            }
-            Menu("All tools") {
-                ForEach(library.config.ordered) { tool in
-                    Button((tool.pinned ? "★ " : "") + tool.name + (tool.usesModel ? " · AI" : " · Local")) { run(tool) }
-                }
-            }
-        }
-    }
-}
-
 struct AssistPanel: View {
     @ObservedObject private var library = AssistLibrary.shared
     @State private var currentTool: AssistAction?
@@ -159,7 +132,8 @@ struct AssistPanel: View {
     @State private var result = ""
     @State private var status = ""
     @State private var work: Task<Void, Never>?
-    @State private var instruction = ""
+    @State private var command = AssistCommand()
+    @AppStorage("assist.showDiff") private var diff = false
     @AppStorage(DefaultsKey.assistKeepIndentation) private var keep = false
     let close: () -> Void
 
@@ -177,32 +151,32 @@ struct AssistPanel: View {
                 HStack {
                     Text("Type or paste text").foregroundStyle(.secondary)
                     Spacer()
-                    Button("Clear") { input = ""; instruction = ""; result = ""; status = ""; currentTool = nil }
+                    Button("Clear") { input = ""; command = AssistCommand(); result = ""; status = ""; currentTool = nil }
                         .buttonStyle(.link).disabled(work != nil)
                 }
                 TextEditor(text: $input).font(.body).frame(height: 76).padding(5)
                     .background(.background, in: RoundedRectangle(cornerRadius: 7))
                     .accessibilityLabel("Input").disabled(work != nil)
-                AssistChoices(run: run).disabled(work != nil)
-                TextField("Custom instruction…", text: $instruction).onSubmit {
-                    if !instruction.isEmpty { run(AssistAction(name: "Custom", instruction: instruction)) }
-                }.disabled(work != nil)
-                HStack {
-                    Text(status.isEmpty ? "Preview" : status).font(.caption).foregroundStyle(.secondary)
-                    Spacer()
-                    if work != nil { Button("Stop") { stop() } }
-                    else {
-                        Button("Copy") { copy(result) }.disabled(result.isEmpty).buttonStyle(.borderedProminent)
+                AssistComposer(command: $command, focusOnOpen: false, run: run).disabled(work != nil)
+                if command.browsing { AssistMatches(command: $command).frame(height: 114) }
+                else {
+                    HStack {
+                        Text(status.isEmpty ? "Preview" : status).font(.caption).foregroundStyle(.secondary)
+                        Spacer()
+                        if work != nil { Button("Stop") { stop() } }
+                        else {
+                            if !result.isEmpty { Toggle("Diff", isOn: $diff).toggleStyle(.button).controlSize(.small) }
+                            Button("Copy") { copy(result) }.disabled(result.isEmpty).buttonStyle(.borderedProminent)
+                        }
                     }
+                    ScrollView {
+                        AssistComparedText(source: input, result: result, enabled: diff && work == nil && !result.isEmpty).padding(8)
+                    }.frame(height: 82).background(Color.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
                 }
-                ScrollView {
-                    Text(verbatim: result).textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading).padding(8)
-                }.frame(height: 82).background(Color.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
             }.panelCard()
         }
         .onChange(of: input) { result = ""; status = "" }
-        .onDisappear { stop(); input = ""; instruction = "" }
+        .onDisappear { stop(); input = ""; command = AssistCommand() }
     }
 
     private func run(_ tool: AssistAction) {

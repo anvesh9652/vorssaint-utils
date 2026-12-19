@@ -337,7 +337,7 @@ struct AssistToolEditor: View {
                     }
                     if draft.shortcut != nil { Button("Clear") { draft.shortcut = nil } }
                 }
-                Text("Press keys together, then release. A modifier alone triggers on tap. Single letters replace normal typing in other apps.")
+                Text("Press keys together or tap a modifier up to three times. Single letters replace normal typing in other apps.")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 if !draft.selectionOnly && draft.mode != .preview {
                     Text("Without a selection this operates on the entire focused field.").foregroundStyle(.orange)

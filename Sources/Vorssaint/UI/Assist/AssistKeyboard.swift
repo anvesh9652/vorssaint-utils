@@ -17,6 +17,9 @@ final class AssistKeyboard {
     private var recorded = Set<Int64>()
     private var held = Set<Int64>()
     private var consumed = Set<Int64>()
+    private var sequence = AssistTapSequence()
+    private var sequenceTimeout: DispatchWorkItem?
+    private var sequenceOwner: pid_t?
     private var modifierTap = AssistModifierTap()
     private var fn = false
     private var pending: [CGEvent] = []
@@ -67,6 +70,7 @@ final class AssistKeyboard {
     }
 
     private func reset() {
+        clearSequence()
         timeout?.cancel()
         pending.removeAll()
         pendingKeys.removeAll()
@@ -118,6 +122,7 @@ final class AssistKeyboard {
         if recorder == nil && NSApp.keyWindow != nil {
             if !pending.isEmpty || !consumed.isEmpty { reset() }
             modifierTap.cancel()
+            clearSequence()
             return pass
         }
         let code = event.getIntegerValueField(.keyboardEventKeycode)
@@ -129,11 +134,12 @@ final class AssistKeyboard {
                 recorded.formUnion(flags)
                 if flags.isEmpty && held.isEmpty { commitRecording() }
             } else if let tap = modifierTap.change(flags, at: ProcessInfo.processInfo.systemUptime) {
-                trigger(tap)
+                acceptTap(tap, recording: false)
             }
             return pass
         }
         modifierTap.cancel()
+        if recorder == nil { clearSequence() }
         guard type == .keyDown || type == .keyUp || (type == .flagsChanged && code == 57) else { return pass }
         if recorder != nil {
             guard NSApp.isActive else { DispatchQueue.main.async { self.cancel() }; return pass }
@@ -197,9 +203,44 @@ final class AssistKeyboard {
 
     private func commitRecording() {
         guard !recorded.isEmpty else { return }
-        let raw = AssistBinding(recorded).raw
+        let binding = AssistBinding(recorded)
         recorded.removeAll()
-        DispatchQueue.main.async { self.finish(raw) }
+        if binding.keys.isEmpty { acceptTap(binding, recording: true) }
+        else {
+            clearSequence()
+            DispatchQueue.main.async { self.finish(binding.raw) }
+        }
+    }
+
+    private func clearSequence() {
+        sequenceTimeout?.cancel()
+        sequenceTimeout = nil
+        sequence = AssistTapSequence()
+        sequenceOwner = nil
+    }
+
+    private func acceptTap(_ tap: AssistBinding, recording: Bool) {
+        let target = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        if target != sequenceOwner { clearSequence() }
+        sequenceOwner = target
+        sequenceTimeout?.cancel()
+        let next = sequence.append(tap, at: ProcessInfo.processInfo.systemUptime)
+        let longer = recording ? next.taps < 3 : bindings.keys.contains {
+            $0.codes == next.codes && $0.taps > next.taps
+        }
+        let complete = DispatchWorkItem { [weak self] in
+            guard let self, self.sequence.current == next else { return }
+            self.clearSequence()
+            guard target == NSWorkspace.shared.frontmostApplication?.processIdentifier,
+                  !IsSecureEventInputEnabled(), !AssistAccessGate.shared.blocked else { return }
+            if recording {
+                if self.held.isEmpty && self.recorded.isEmpty { self.finish(next.raw) }
+            } else { self.trigger(next) }
+        }
+        sequenceTimeout = complete
+        if longer { DispatchQueue.main.asyncAfter(deadline: .now() + AssistTapSequence.interval, execute: complete) }
+        else if recording { DispatchQueue.main.async(execute: complete) }
+        else { complete.perform() }
     }
 
     private func trigger(_ binding: AssistBinding) {
@@ -248,7 +289,7 @@ struct AssistRecorder: View {
                 }
                 if !recording { issue = "Allow Accessibility to record a shortcut." }
             }.help("Press the keys together, then release. Click to cancel.")
-            if recording { Text("Press keys, then release").font(.caption).foregroundStyle(.secondary) }
+            if recording { Text("Press keys or tap a modifier 1–3 times").font(.caption).foregroundStyle(.secondary) }
             if !issue.isEmpty { Text(issue).font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true) }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in

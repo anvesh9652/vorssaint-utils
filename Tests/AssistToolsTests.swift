@@ -6,6 +6,7 @@ import Foundation
 enum AssistToolsTests {
     static func run(_ suite: TestSuite) {
         bindingTests(suite)
+        commandTests(suite)
         var config = AssistConfiguration()
         let a = AssistAction(name: "Meeting title", instruction: "Extract a title.", pinned: true, shortcut: "control+option:5")
         do { try config.upsert(a) } catch { suite.expect(false, "Failed to save a valid tool") }
@@ -101,5 +102,50 @@ enum AssistToolsTests {
         suite.expect(tap.change([], at: 4) == nil, "Long holds do not fire taps")
         _ = tap.change([61], at: 5)
         suite.expect(tap.change([], at: 5.2) == AssistBinding([61]), "Right Option alone")
+    }
+
+    private static func commandTests(_ suite: TestSuite) {
+        var sequence = AssistTapSequence()
+        let right = AssistBinding([54])
+        let left = AssistBinding([55])
+        let twice = AssistBinding([54], taps: 2)
+        let thrice = AssistBinding([54], taps: 3)
+        suite.expect(sequence.append(right, at: 0) == right, "Preserve single taps")
+        suite.expect(sequence.append(right, at: 0.2) == twice, "Double right Command")
+        suite.expect(sequence.append(right, at: 0.4) == thrice, "Triple right Command")
+        suite.expect(sequence.append(left, at: 0.5) == left, "Changing sides restarts tap sequence")
+        suite.expect(sequence.append(left, at: 1.2) == left, "Slow taps remain single")
+        suite.expect(AssistBinding(raw: thrice.raw) == thrice && !AssistBinding.overlaps(twice.raw, thrice.raw),
+                     "Repeated bindings can coexist")
+        suite.expect(AssistBinding(raw: "physical:54*4") == nil, "Reject unsupported tap counts")
+        let tools = AssistConfiguration().ordered
+        var command = AssistCommand(text: "Make it a/b")
+        suite.expect(!command.browsing && command.action?.instruction == command.text, "Keep inline slashes literal")
+        command.text = " /polish"
+        suite.expect(!command.browsing, "Only the first character triggers search")
+        command.text = "/"
+        suite.expect(command.matches(tools) == tools && command.action == nil, "Slash lists all tools without running")
+        command.move(-1, count: tools.count)
+        suite.expect(command.index == tools.count - 1, "Navigate backwards with wraparound")
+        command.move(1, count: tools.count)
+        suite.expect(command.index == 0, "Navigate forwards with wraparound")
+        command.text = "/pOLish"
+        let list = command.matches(tools)
+        suite.expect(list.count == 1 && list.first?.name == "Polish writing", "Match action names case-insensitively")
+        if let tool = list.first {
+            command.select(tool)
+            command.text = "Keep it short"
+            suite.expect(command.action?.id == tool.id && command.action?.instruction.hasSuffix(command.text) == true
+                         && command.selected == tool, "Extra instructions apply only to this run")
+        }
+        for (before, after) in [("Hi Alex", "Hello Alex!"), ("👨‍👩‍👧  a\r\nb", "👋 a\nb"),
+                                ("", "new"), ("gone", ""), ("abc", "abc"),
+                                ("café", "cafe\u{301}"), ("hello" + String(repeating: " A", count: 1300), "hello")] {
+            let spans = AssistDiff.spans(before, after)
+            let old = spans.filter { $0.kind != .added }.map(\.text).joined()
+            let new = spans.filter { $0.kind != .removed }.map(\.text).joined()
+            suite.expect(old.utf8.elementsEqual(before.utf8) && new.utf8.elementsEqual(after.utf8),
+                         "Both versions can be recovered exactly from the diff")
+        }
     }
 }

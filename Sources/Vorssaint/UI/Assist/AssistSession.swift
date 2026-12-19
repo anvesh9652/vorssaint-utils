@@ -16,6 +16,7 @@ final class AssistSession: ObservableObject {
     private var task: Task<Void, Never>?
     private var expiry: Task<Void, Never>?
     private var panel: AssistReviewPanel?
+    private let activity = AssistActivity()
     private var capture: AssistCapture?
     @Published private(set) var action: AssistAction?
     @Published private(set) var unavailable = false
@@ -69,6 +70,7 @@ final class AssistSession: ObservableObject {
         appName = app.localizedName ?? ""
         lastFailure = ""
         let silent = direct?.replacesSilently == true
+        if silent { activity.start() }
         busy = true
         task = Task {
             do {
@@ -94,6 +96,7 @@ final class AssistSession: ObservableObject {
         if silent {
             lastFailure = reason
             close()
+            activity.finish("Couldn’t replace · Check Assist", failed: true)
             return
         }
         busy = false
@@ -106,7 +109,7 @@ final class AssistSession: ObservableObject {
     private func run(_ tool: AssistAction, justCaptured: Bool) {
         guard !busy, capture != nil, AppFeature.assist.isAvailable else { return }
         let silent = tool.replacesSilently
-        if silent { hidePanel() }
+        if silent { hidePanel(); if !justCaptured { activity.start() } }
         message = ""
         result = ""
         action = tool
@@ -139,7 +142,7 @@ final class AssistSession: ObservableObject {
                 if capture?.canPaste != true { message = AssistSelectionError.cannotPaste.localizedDescription; return }
                 if tool.mode == .insertBelow { replace(below: true); return }
                 if output == source {
-                    if silent { close() } else { message = "No changes needed." }
+                    if silent { close(); activity.finish("No changes needed") } else { message = "No changes needed." }
                     return
                 }
                 if silent { replace() }
@@ -190,7 +193,9 @@ final class AssistSession: ObservableObject {
                 try Task.checkCancellation()
                 try await service.paste(output, into: capture)
                 guard !Task.isCancelled else { return }
+                let immediate = action?.replacesSilently == true
                 close()
+                if immediate { activity.finish("Replaced") }
             } catch {
                 guard !Task.isCancelled else { return }
                 self.capture = nil
@@ -226,6 +231,7 @@ final class AssistSession: ObservableObject {
     }
 
     func close() {
+        activity.dismiss()
         task?.cancel()
         hidePanel()
         capture = nil
@@ -247,7 +253,8 @@ private final class AssistReviewPanel: NSPanel {
 private struct AssistReview: View {
     @ObservedObject var session: AssistSession
     @ObservedObject private var library = AssistLibrary.shared
-    @State private var instruction = ""
+    @State private var command = AssistCommand()
+    @AppStorage("assist.showDiff") private var diff = false
     @ObservedObject private var l10n = L10n.shared
 
     @State private var original = false
@@ -269,34 +276,13 @@ private struct AssistReview: View {
                     .help(session.busy ? "Stop" : l10n.s.uninstallerCancel)
             }
             if !session.source.isEmpty {
-                preview
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack {
-                        Text("Quick actions").font(.subheadline.weight(.semibold))
-                        Spacer()
-                        Menu("All tools") {
-                            ForEach(library.config.ordered) { tool in
-                                Button { session.run(tool) } label: { Label(tool.name, systemImage: tool.symbol) }
-                            }
-                        }.fixedSize().menuStyle(.borderlessButton)
-                    }
-                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible())], spacing: 9) {
-                        ForEach(library.config.ordered.filter(\.pinned).prefix(4)) { tool in
-                            AssistQuickAction(tool: tool) { session.run(tool) }
-                        }
-                    }
-                }.disabled(session.busy)
-                HStack(spacing: 9) {
-                    Image(systemName: "pencil.line").foregroundStyle(.secondary)
-                    TextField("Describe a change…", text: $instruction).textFieldStyle(.plain).onSubmit { custom() }
-                    Button { custom() } label: {
-                        Image(systemName: "arrow.up.circle.fill").font(.title2).foregroundStyle(Color.accentColor)
-                    }.buttonStyle(.plain).disabled(instruction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                        .accessibilityLabel("Run instruction")
-                }.padding(.horizontal, 11).frame(height: 38)
-                    .background(.background, in: RoundedRectangle(cornerRadius: 10))
-                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(.quaternary))
+                AssistComposer(command: $command, focusOnOpen: true, run: session.run)
                     .disabled(session.busy)
+                Group {
+                    if command.browsing {
+                        AssistMatches(command: $command)
+                    } else { preview }
+                }.frame(height: 172)
                 Divider()
                 footer.frame(height: 26)
             } else {
@@ -304,7 +290,7 @@ private struct AssistReview: View {
                 Button(l10n.s.menuSettings) { settings() }
             }
         }
-        .padding(20).frame(width: 492).fixedSize(horizontal: false, vertical: true)
+        .padding(20).frame(width: 488).fixedSize(horizontal: false, vertical: true)
         .onChange(of: session.result.isEmpty) { _, empty in if empty { original = false } }
     }
 
@@ -317,15 +303,16 @@ private struct AssistReview: View {
                     .font(.caption.weight(.semibold)).foregroundStyle(showResult ? Color.accentColor : .secondary)
                 Spacer()
                 if !session.result.isEmpty {
+                    Toggle("Diff", isOn: $diff).toggleStyle(.button).controlSize(.small)
+                        .disabled(session.busy).onChange(of: diff) { _, enabled in if enabled { original = false } }
                     Button(original ? "Show result" : "Show original") { original.toggle() }
                         .buttonStyle(.link).font(.caption)
                 }
             }.frame(height: 16)
             ScrollView {
-                Text(verbatim: showResult ? session.result : session.source)
-                    .textSelection(.enabled).lineSpacing(3)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }.frame(height: 77)
+                AssistComparedText(source: session.source, result: showResult ? session.result : session.source,
+                                   enabled: diff && showResult && !session.busy)
+            }.frame(maxHeight: .infinity)
         }.padding(12)
             .background((showResult ? Color.accentColor : Color.secondary).opacity(0.075),
                         in: RoundedRectangle(cornerRadius: 11))
@@ -333,22 +320,30 @@ private struct AssistReview: View {
 
     private var footer: some View {
         HStack(spacing: 10) {
-            if session.busy { ProgressView().controlSize(.small) }
-            if !session.message.isEmpty {
-                Text(session.message).font(.caption).lineLimit(2).help(session.message)
+            if command.browsing {
+                Text("↑ ↓  or  ⌃P ⌃N   Navigate").font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                Text("↩  Select").font(.caption.weight(.medium))
             } else {
-                let model = library.routeLabel(session.action)
-                Text(session.busy ? (session.action?.name ?? "Working…") : model)
-                    .lineLimit(1).truncationMode(.middle).font(.caption).foregroundStyle(.secondary).help(model)
-            }
-            Spacer(minLength: 0)
-            if session.busy {
-                Button("Stop") { session.close() }
-            } else if !session.result.isEmpty {
-                Button(l10n.s.menuCopy) { session.copy() }
-                Button("Insert below") { session.replace(below: true) }.disabled(!session.canInsert)
-                Button(session.wholeField ? "Replace field" : "Replace selection") { session.replace() }
-                    .buttonStyle(.borderedProminent).disabled(!session.canReplace)
+                if session.busy { ProgressView().controlSize(.small) }
+                if command.selected?.usesModel == false && !command.text.isEmpty {
+                    Text("Local actions run without extra instructions.").font(.caption).foregroundStyle(.secondary)
+                } else if !session.message.isEmpty {
+                    Text(session.message).font(.caption).lineLimit(2).help(session.message)
+                } else {
+                    let model = library.routeLabel(command.selected ?? session.action)
+                    Text(session.busy ? (session.action?.name ?? "Working…") : model)
+                        .lineLimit(1).truncationMode(.middle).font(.caption).foregroundStyle(.secondary).help(model)
+                }
+                Spacer(minLength: 0)
+                if session.busy {
+                    Button("Stop") { session.close() }
+                } else if !session.result.isEmpty {
+                    Button(l10n.s.menuCopy) { session.copy() }
+                    Button("Insert below") { session.replace(below: true) }.disabled(!session.canInsert)
+                    Button(session.wholeField ? "Replace field" : "Replace selection") { session.replace() }
+                        .buttonStyle(.borderedProminent).disabled(!session.canReplace)
+                }
             }
         }
     }
@@ -358,31 +353,56 @@ private struct AssistReview: View {
         SettingsRouter.shared.page = .assist
         appDelegate()?.openSettingsWindow()
     }
-
-    private func custom() {
-        guard !instruction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        session.run(AssistAction(name: "Custom instruction", instruction: instruction))
-    }
 }
 
-private struct AssistQuickAction: View {
-    let tool: AssistAction
-    let run: () -> Void
-    @State private var hovering = false
+/// Short, click-through status near the bottom edge of the current screen.
+/// No captured text, window activation or first-responder changes.
+@MainActor
+private final class AssistActivity {
+    private var panel: NSPanel?
+    private var timer: Task<Void, Never>?
 
-    var body: some View {
-        Button(action: run) {
-            HStack(spacing: 9) {
-                Image(systemName: tool.symbol).foregroundStyle(Color.accentColor).frame(width: 18)
-                Text(tool.name).lineLimit(1)
-                Spacer(minLength: 0)
-                if tool.replacesSilently { Image(systemName: "bolt.fill").font(.caption).foregroundStyle(.secondary) }
-            }
-            .padding(.horizontal, 11).frame(height: 37)
-            .background(hovering ? Color.accentColor.opacity(0.12) : Color.secondary.opacity(0.075),
-                        in: RoundedRectangle(cornerRadius: 9))
-            .contentShape(Rectangle())
-        }.buttonStyle(.plain).onHover { hovering = $0 }
-            .help(tool.name + " · " + tool.mode.title)
+    func start() {
+        timer?.cancel()
+        show("Working…", symbol: nil)
+    }
+
+    func finish(_ title: String, failed: Bool = false) {
+        timer?.cancel()
+        show(title, symbol: failed ? "exclamationmark.circle" : "checkmark.circle")
+        timer = Task {
+            try? await Task.sleep(for: .milliseconds(failed ? 2200 : 850))
+            if !Task.isCancelled { dismiss() }
+        }
+    }
+
+    private func show(_ title: String, symbol: String?) {
+        guard let screen = NSScreen.withMouse ?? NSScreen.main else { return }
+        let panel = self.panel ?? NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
+                                         backing: .buffered, defer: false)
+        panel.backgroundColor = .clear
+        panel.isOpaque = false
+        panel.ignoresMouseEvents = true
+        panel.hidesOnDeactivate = false
+        panel.level = .floating
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+        let content = NSHostingView(rootView: HStack(spacing: 9) {
+            if let symbol { Image(systemName: symbol) }
+            else { ProgressView().controlSize(.small) }
+            Text(title).font(.callout.weight(.medium))
+        }.padding(.horizontal, 16).padding(.vertical, 10).background(.regularMaterial, in: Capsule()))
+        panel.contentView = content
+        panel.setContentSize(content.fittingSize)
+        panel.setFrameOrigin(NSPoint(x: screen.visibleFrame.midX - panel.frame.width / 2,
+                                     y: screen.visibleFrame.minY + 24))
+        self.panel = panel
+        panel.orderFrontRegardless()
+    }
+
+    func dismiss() {
+        timer?.cancel()
+        timer = nil
+        panel?.orderOut(nil)
+        panel = nil
     }
 }
