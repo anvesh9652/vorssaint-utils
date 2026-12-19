@@ -65,6 +65,7 @@ struct AssistSettings: View {
                 }.layoutPriority(1)
                 Spacer(minLength: 6)
                 Text(status).lineLimit(1).foregroundStyle(.secondary)
+                    .frame(minWidth: 92, alignment: .trailing)
                     .font(.callout.weight(.medium)).help(status)
                 Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.tertiary)
             }.padding(.vertical, 6).contentShape(Rectangle())
@@ -89,10 +90,10 @@ struct AssistSettings: View {
             }
             Section("Tools and chat") {
                 destination("Text tools", symbol: "text.cursor",
-                            detail: "Manage tools, shortcuts and replacement options.",
+                            detail: "Shortcuts, editing and replacement.",
                             status: enabled ? AssistBinding.label(shortcut) : "Shortcut off") { page = .tools }
                 destination("Chat", symbol: "bubble.left.and.text.bubble.right",
-                            detail: "Conversation preferences, commands and tool calling.",
+                            detail: "Preferences, commands and tools.",
                             status: chat.keyFailed ? "Shortcut unavailable" : (chatEnabled ? AssistBinding.label(chatKey) : "Shortcut off")) {
                     chat.settings = true
                 }
@@ -103,7 +104,7 @@ struct AssistSettings: View {
                             detail: count == 0 ? "Connect a provider to get started." : "\(count) active provider\(count == 1 ? "" : "s")",
                             status: library.config.label(library.config.defaultModel)) { page = .models }
                 destination("Permissions", symbol: "hand.raised",
-                            detail: "Accessibility for selections and text replacement.",
+                            detail: "Read and replace text in other apps.",
                             status: permissions.accessibility ? l10n.s.permissionGranted : "Set up") { page = .access }
             }
         }.formStyle(.grouped)
