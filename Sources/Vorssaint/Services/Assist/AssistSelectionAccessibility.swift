@@ -78,6 +78,7 @@ struct AssistSelectionAccessibility {
         var raw = focusedElement()
         try checkProtected(raw)
         var field = control(from: raw)
+        if field == nil, let selection = try readOnlySelection(raw) { return selection }
         let browser = (field.map { range($0) == nil || value($0)?.isEmpty != false } ?? true) && Self.usesChromium(app)
         if needsEditor(field, browser: browser) {
             _ = set(application, "AXManualAccessibility", kCFBooleanTrue)
@@ -91,6 +92,7 @@ struct AssistSelectionAccessibility {
                 raw = focusedElement()
                 try checkProtected(raw)
                 field = control(from: raw)
+                if field == nil, let selection = try readOnlySelection(raw) { return selection }
             }
         }
         if field == nil, let root = raw ?? element(application, kAXFocusedWindowAttribute) {
@@ -110,6 +112,20 @@ struct AssistSelectionAccessibility {
         let selection = raw.flatMap { selectedText($0, range: range($0), value: nil) }
         return AssistSelectionFocus(element: window, windowScoped: true, rawFocus: raw,
                                 editable: false, range: nil, value: nil, selection: selection)
+    }
+
+    // A viewer, web area or other focused container can expose a selection
+    // without ever exposing an editor. Never use the container as a paste target.
+    private func readOnlySelection(_ raw: AXUIElement?) throws -> AssistSelectionFocus? {
+        guard let raw else { return nil }
+        let span = range(raw)
+        guard let text = selectedText(raw, range: span, value: nil), !text.isEmpty else { return nil }
+        if let ranges = attribute(raw, kAXSelectedTextRangesAttribute) as? [AXValue], ranges.count > 1 {
+            throw AssistSelectionError.multipleSelections
+        }
+        guard let window = element(application, kAXFocusedWindowAttribute) else { return nil }
+        return AssistSelectionFocus(element: window, windowScoped: true, rawFocus: raw,
+                                    editable: false, range: nil, value: nil, selection: text)
     }
 
     /// Re-read the original app's focus. Never switch to or refocus a field

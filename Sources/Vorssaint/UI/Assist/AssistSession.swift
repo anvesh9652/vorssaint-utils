@@ -28,6 +28,8 @@ final class AssistSession: ObservableObject {
     @Published private(set) var appName = ""
     @Published private(set) var needsAccess = false
 
+    var readOnly: Bool { capture != nil && capture?.canPaste != true }
+
     var canReplace: Bool {
         capture?.canPaste == true && source != result && !result.isEmpty && !busy
     }
@@ -70,8 +72,8 @@ final class AssistSession: ObservableObject {
         appName = app.localizedName ?? ""
         lastFailure = ""
         let silent = direct?.replacesSilently == true
-        if silent { activity.start() }
         busy = true
+        if silent { activity.start() } else { present(waiting: true) }
         task = Task {
             do {
                 guard await Permissions.shared.verifyAccessibility() else { throw AssistSelectionError.permission }
@@ -82,7 +84,7 @@ final class AssistSession: ObservableObject {
                 wholeField = value.wholeField
                 source = value.text
                 busy = false
-                if !silent { present() }
+                if !silent { panel?.makeKey() }
                 if let direct { run(direct, justCaptured: true) }
             } catch {
                 guard !Task.isCancelled else { return }
@@ -101,7 +103,7 @@ final class AssistSession: ObservableObject {
         }
         busy = false
         message = reason
-        if panel == nil { present() }
+        if panel == nil { present() } else { panel?.makeKey() }
     }
 
     func run(_ tool: AssistAction) { run(tool, justCaptured: false) }
@@ -139,7 +141,10 @@ final class AssistSession: ObservableObject {
                 busy = false
                 if output.isEmpty { fail("This tool produced no text.", silent: silent); return }
                 if tool.mode == .copy { copy(); return }
-                if capture?.canPaste != true { message = AssistSelectionError.cannotPaste.localizedDescription; return }
+                if readOnly {
+                    if tool.mode != .preview { message = "Read-only source. Copy the result instead." }
+                    return
+                }
                 if tool.mode == .insertBelow { replace(below: true); return }
                 if output == source {
                     if silent { close(); activity.finish("No changes needed") } else { message = "No changes needed." }
@@ -154,9 +159,10 @@ final class AssistSession: ObservableObject {
         }
     }
 
-    private func present() {
+    private func present(waiting: Bool = false) {
         let view = NSHostingView(rootView: AssistReview(session: self))
-        let window = AssistReviewPanel(contentRect: .zero, styleMask: [.nonactivatingPanel, .titled, .fullSizeContentView],
+        view.sizingOptions = []
+        let window = AssistReviewPanel(contentRect: .zero, styleMask: [.nonactivatingPanel, .titled, .fullSizeContentView, .resizable],
                                        backing: .buffered, defer: false)
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
@@ -166,22 +172,20 @@ final class AssistSession: ObservableObject {
         window.hidesOnDeactivate = false
         window.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
         window.contentView = view
-        window.setContentSize(view.fittingSize)
         guard let screen = NSScreen.withMouse ?? NSScreen.main else { close(); return }
         let rect = screen.visibleFrame
+        window.restoreSize(within: rect.size)
         window.setFrameTopLeftPoint(NSPoint(x: rect.midX - window.frame.width / 2,
                                              y: rect.midY + window.frame.height / 2))
         panel = window
         window.orderFrontRegardless()
-        window.makeKey()
+        // Keep the original app's selection intact until capture finishes.
+        if !waiting { window.makeKey() }
         setConversationActive(false)
     }
 
     func setConversationActive(_ active: Bool) {
         expiry?.cancel()
-        if source.isEmpty, let panel, let content = panel.contentView {
-            panel.setContentSize(content.fittingSize)
-        }
         guard !active else { return }
         expiry = Task {
             try? await Task.sleep(for: .seconds(90))
@@ -234,6 +238,7 @@ final class AssistSession: ObservableObject {
 
     private func hidePanel() {
         expiry?.cancel()
+        panel?.rememberSize()
         panel?.orderOut(nil)
         panel?.contentView = nil
         panel = nil
@@ -255,6 +260,25 @@ final class AssistSession: ObservableObject {
 }
 
 private final class AssistReviewPanel: NSPanel {
+    private let sizeKey = "assist.reviewSize"
+    private var lastSize = CGSize.zero
+
+    func restoreSize(within screen: CGSize) {
+        let stored = UserDefaults.standard.string(forKey: sizeKey).map(NSSizeFromString) ?? .zero
+        lastSize = AssistPanelSize.restored(stored, within: screen)
+        contentMinSize = CGSize(width: min(screen.width, AssistPanelSize.minimum.width),
+                                height: min(screen.height, AssistPanelSize.minimum.height))
+        setContentSize(lastSize)
+        NotificationCenter.default.addObserver(self, selector: #selector(rememberSize),
+                                               name: NSWindow.didEndLiveResizeNotification, object: self)
+    }
+
+    @objc func rememberSize() {
+        guard let size = contentView?.bounds.size, size != lastSize, size.width > 0, size.height > 0 else { return }
+        UserDefaults.standard.set(NSStringFromSize(size), forKey: sizeKey)
+        lastSize = size
+    }
+
     override var canBecomeKey: Bool { true }
     override func cancelOperation(_ sender: Any?) { AssistSession.shared.close() }
 }
@@ -286,8 +310,11 @@ private struct AssistReview: View {
                     .buttonStyle(.plain).foregroundStyle(.secondary).keyboardShortcut(.cancelAction)
                     .help(session.busy ? "Stop" : l10n.s.uninstallerCancel)
             }
-            if asking {
-                AssistAsk(source: session.source).frame(height: 289)
+            if session.busy && session.source.isEmpty {
+                ProgressView("Reading selection…").controlSize(.small)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if asking {
+                AssistAsk(source: session.source).frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if !session.source.isEmpty {
                 AssistComposer(command: $command, focusOnOpen: true, run: session.run)
                     .disabled(session.busy)
@@ -295,7 +322,7 @@ private struct AssistReview: View {
                     if command.browsing {
                         AssistMatches(command: $command)
                     } else { preview }
-                }.frame(height: 172)
+                }.frame(maxWidth: .infinity, maxHeight: .infinity)
                 Divider()
                 footer.frame(height: 26)
             } else {
@@ -303,13 +330,13 @@ private struct AssistReview: View {
                 Button(l10n.s.menuSettings) { settings() }
             }
         }
-        .padding(20).frame(width: 488).fixedSize(horizontal: false, vertical: true)
+        .padding(20).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .onChange(of: asking) { _, active in session.setConversationActive(active) }
         .onChange(of: session.result.isEmpty) { _, empty in if empty { original = false } }
     }
 
     private var preview: some View {
-        let scope = session.wholeField ? "Entire field" : "Selection"
+        let scope = session.wholeField ? "Entire field" : (session.readOnly ? "Read-only selection" : "Selection")
         let showResult = !session.result.isEmpty && !original
         return VStack(alignment: .leading, spacing: 8) {
             HStack {
@@ -354,9 +381,11 @@ private struct AssistReview: View {
                     Button("Stop") { session.close() }
                 } else if !session.result.isEmpty {
                     Button(l10n.s.menuCopy) { session.copy() }
-                    Button("Insert below") { session.replace(below: true) }.disabled(!session.canInsert)
-                    Button(session.wholeField ? "Replace field" : "Replace selection") { session.replace() }
-                        .buttonStyle(.borderedProminent).disabled(!session.canReplace)
+                    if !session.readOnly {
+                        Button("Insert below") { session.replace(below: true) }.disabled(!session.canInsert)
+                        Button(session.wholeField ? "Replace field" : "Replace selection") { session.replace() }
+                            .buttonStyle(.borderedProminent).disabled(!session.canReplace)
+                    }
                 }
             }
         }

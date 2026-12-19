@@ -3,6 +3,19 @@
 
 import Foundation
 
+enum AssistPanelSize {
+    static let minimum = CGSize(width: 400, height: 300)
+    static let standard = CGSize(width: 488, height: 360)
+
+    static func restored(_ saved: CGSize, within screen: CGSize) -> CGSize {
+        func fit(_ value: CGFloat, _ fallback: CGFloat, _ lower: CGFloat, _ upper: CGFloat) -> CGFloat {
+            min(upper, max(lower, value.isFinite && value > 0 ? value : fallback))
+        }
+        return CGSize(width: fit(saved.width, standard.width, minimum.width, screen.width),
+                      height: fit(saved.height, standard.height, minimum.height, screen.height))
+    }
+}
+
 struct AssistCommand {
     var text = "" { didSet { if oldValue != text { index = 0 } } }
     var selected: AssistAction?

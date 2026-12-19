@@ -5,6 +5,13 @@ import Foundation
 
 enum AssistToolsTests {
     static func run(_ suite: TestSuite) {
+        let screen = CGSize(width: 1200, height: 800)
+        let size = CGSize(width: 733, height: 512)
+        suite.expect(AssistPanelSize.restored(.zero, within: screen) == AssistPanelSize.standard, "Initial popup size")
+        suite.expect(AssistPanelSize.restored(size, within: screen) == size, "Remember both dimensions")
+        suite.expect(AssistPanelSize.restored(screen, within: size) == size, "Fit a smaller display")
+        suite.expect(AssistPanelSize.restored(CGSize(width: 1, height: 1), within: screen) == AssistPanelSize.minimum,
+                     "Maintain usable panel controls")
         bindingTests(suite)
         commandTests(suite)
         var config = AssistConfiguration()
