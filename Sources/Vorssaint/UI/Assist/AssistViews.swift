@@ -10,92 +10,128 @@ struct AssistSettings: View {
     @AppStorage(DefaultsKey.assistKeepIndentation) private var keep = false
     @AppStorage(DefaultsKey.assistShortcutEnabled) private var enabled = false
     @ObservedObject private var chat = AssistChat.shared
-    @State private var model = false
+    @ObservedObject private var permissions = Permissions.shared
+    @AppStorage(DefaultsKey.assistShortcut) private var shortcut = GlobalShortcut.assistDefault.storageValue
+    @AppStorage(AssistChat.shortcutKey) private var chatKey = AssistChat.standardKey
+    @AppStorage("assist.chat.enabled") private var chatEnabled = true
+    @State private var demand = UUID()
+    private enum Page: String {
+        case tools = "Text tools", models = "Models and providers", access = "Permissions"
+    }
+    @State private var page: Page?
     @State private var editing: AssistAction?
     @State private var search = ""
 
     var body: some View {
-        if chat.settings {
-            VStack(spacing: 0) {
+        VStack(spacing: 0) {
+            if chat.settings {
                 header("Chat") { chat.settings = false }
                 AssistChatSettings()
-            }
-        } else if model {
-            VStack(spacing: 0) {
-                header("Models and providers") { model = false }
-                AssistModelEditor()
-            }
-        } else if let tool = editing {
-            VStack(spacing: 0) {
-                header(tool.name.isEmpty ? "New tool" : tool.name) { editing = nil }
+            } else if let tool = editing {
+                header(tool.name.isEmpty ? "New tool" : tool.name, parent: "Text tools") { editing = nil }
                 AssistToolEditor(draft: tool, back: { editing = nil }).id(tool.id)
+            } else if let page {
+                header(page.rawValue) { self.page = nil }
+                switch page {
+                case .models: AssistModelEditor()
+                case .tools: tools
+                case .access: Form { AssistSelectionSettings() }.formStyle(.grouped)
+                }
+            } else {
+                home
             }
-        } else {
-            home
         }
+        .onAppear { permissions.setActivePermissionSurface(demand, visible: true) }
+        .onDisappear { permissions.setActivePermissionSurface(demand, visible: false) }
     }
 
-    private func header(_ title: String, back: @escaping () -> Void) -> some View {
+    private func header(_ title: String, parent: String = "Assist", back: @escaping () -> Void) -> some View {
         HStack {
-            Button(action: back) { Label("Assist", systemImage: "chevron.left") }
-            Text(title).font(.headline)
+            Button(action: back) { Label(parent, systemImage: "chevron.left") }
+            Text(title).font(.headline).lineLimit(1)
             Spacer()
-        }.padding(.horizontal, 20).padding(.top, 10)
+        }.padding(.horizontal, 20).padding(.top, 12)
+    }
+
+    private func destination(_ title: String, symbol: String, detail: String, status: String,
+                             action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                Image(systemName: symbol).font(.system(size: 17)).foregroundStyle(Color.accentColor)
+                    .frame(width: 24).accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(title).fontWeight(.medium)
+                    Text(detail).foregroundStyle(.secondary).font(.callout).fixedSize(horizontal: false, vertical: true)
+                }.layoutPriority(1)
+                Spacer(minLength: 6)
+                Text(status).lineLimit(1).foregroundStyle(.secondary)
+                    .font(.callout.weight(.medium)).help(status)
+                Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.tertiary)
+            }.padding(.vertical, 6).contentShape(Rectangle())
+        }.buttonStyle(.plain)
     }
 
     private var home: some View {
         Form {
             Section {
                 HStack(spacing: 14) {
-                    Image(systemName: AppFeature.assist.symbolName).font(.system(size: 31, weight: .medium))
-                        .foregroundStyle(.white).frame(width: 54, height: 54)
-                        .background(Color.accentColor.gradient, in: RoundedRectangle(cornerRadius: 13))
+                    Image(systemName: AppFeature.assist.symbolName).font(.system(size: 28, weight: .medium))
+                        .foregroundStyle(.white).frame(width: 48, height: 48)
+                        .background(Color.accentColor.gradient, in: RoundedRectangle(cornerRadius: 12))
                     VStack(alignment: .leading, spacing: 4) {
-                        HStack {
-                            Text("Assist").font(.title2.bold())
-                            Text("Assist 9").font(.caption.weight(.medium)).foregroundStyle(Color.accentColor)
-                        }
-                        Text("Choose a tool for selected text, an entire field or a draft in Utilities.")
+                        Text("Assist").font(.title2.bold())
+                        Text("Work with text or start a conversation from any app.")
                             .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }
+                    Spacer()
                 }.padding(.vertical, 5)
-                Button { chat.settings = true } label: {
-                    HStack {
-                        Label("Chat", systemImage: "bubble.left.and.text.bubble.right")
-                        Spacer()
-                        Text(AssistChat.keyEnabled ? AssistBinding.label(AssistChat.shortcut) : "Settings")
-                            .foregroundStyle(Color.accentColor)
-                        Image(systemName: "chevron.right")
-                    }.contentShape(Rectangle())
-                }.buttonStyle(.plain)
-                Button { model = true } label: {
-                    HStack {
-                        Label("Models", systemImage: "cpu")
-                        Spacer()
-                        Text(library.config.label(library.config.defaultModel)).lineLimit(1).foregroundStyle(Color.accentColor)
-                        Image(systemName: "chevron.right").foregroundStyle(.secondary)
-                    }.contentShape(Rectangle())
-                }.buttonStyle(.plain)
-                Toggle(isOn: $showInPanel) {
-                    Label(l10n.s.panelShowItem, systemImage: "wrench.and.screwdriver")
+                Toggle(l10n.s.panelShowItem, isOn: $showInPanel)
+            }
+            Section("Tools and chat") {
+                destination("Text tools", symbol: "text.cursor",
+                            detail: "Manage tools, shortcuts and replacement options.",
+                            status: enabled ? AssistBinding.label(shortcut) : "Shortcut off") { page = .tools }
+                destination("Chat", symbol: "bubble.left.and.text.bubble.right",
+                            detail: "Conversation preferences, commands and tool calling.",
+                            status: chat.keyFailed ? "Shortcut unavailable" : (chatEnabled ? AssistBinding.label(chatKey) : "Shortcut off")) {
+                    chat.settings = true
                 }
             }
-            AssistSelectionSettings()
+            Section("Shared settings") {
+                let count = library.config.providers.filter { library.config.active($0.id) }.count
+                destination("Models and providers", symbol: "cpu",
+                            detail: count == 0 ? "Connect a provider to get started." : "\(count) active provider\(count == 1 ? "" : "s")",
+                            status: library.config.label(library.config.defaultModel)) { page = .models }
+                destination("Permissions", symbol: "hand.raised",
+                            detail: "Accessibility for selections and text replacement.",
+                            status: permissions.accessibility ? l10n.s.permissionGranted : "Set up") { page = .access }
+            }
+        }.formStyle(.grouped)
+    }
+
+    private var tools: some View {
+        let results = library.config.ordered.filter {
+            search.isEmpty || $0.name.localizedCaseInsensitiveContains(search)
+        }
+        return Form {
+            AssistShortcutSettings()
             Section {
                 HStack {
                     TextField("Find a tool", text: $search)
-                    Button { editing = AssistAction(pinned: true) } label: {
-                        Label("New tool", systemImage: "plus")
+                    Button { editing = AssistAction(pinned: true) } label: { Label("New tool", systemImage: "plus") }
+                }
+                if !library.problem.isEmpty { Text(library.problem).foregroundStyle(.red) }
+                if results.isEmpty { Text("No matching tools").foregroundStyle(.secondary) }
+            }
+            ForEach([true, false], id: \.self) { pinned in
+                let group = results.filter { $0.pinned == pinned }
+                if !group.isEmpty {
+                    Section(pinned ? "Pinned" : "More tools") {
+                        ForEach(group) { tool in toolRow(tool) }
                     }
                 }
-                Text("Pinned tools appear first when you type / in Assist.").font(.caption).foregroundStyle(.secondary)
-                if !library.problem.isEmpty { Text(library.problem).foregroundStyle(.red) }
-                if !enabled { Text("Enable Global shortcut above to use direct shortcuts.").font(.caption) }
-                ForEach(library.config.ordered.filter { search.isEmpty || $0.name.localizedCaseInsensitiveContains(search) }) { tool in
-                    toolRow(tool)
-                }
-            } header: { Text("Tools and shortcuts") }
-            Section("Local preferences") {
+            }
+            Section("Clean up spacing") {
                 Toggle(AssistStrings(l10n.language).indent, isOn: $keep)
             }
         }.formStyle(.grouped)

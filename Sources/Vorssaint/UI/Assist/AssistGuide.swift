@@ -8,13 +8,9 @@ struct AssistSelectionSettings: View {
     @ObservedObject private var permissions = Permissions.shared
     @ObservedObject private var l10n = L10n.shared
     @ObservedObject private var session = AssistSession.shared
-    @State private var demand = UUID()
     @State private var confirmingReset = false
     @State private var resetting = false
     @State private var resetFailed = false
-    @AppStorage(DefaultsKey.assistShortcutEnabled) private var enabled = false
-    @AppStorage(DefaultsKey.assistShortcut) private var binding = GlobalShortcut.assistDefault.storageValue
-
     var body: some View {
         Section {
             HStack {
@@ -57,6 +53,25 @@ struct AssistSelectionSettings: View {
                 Text("Accessibility gives Relay broad control of your Mac. Assist uses it to read and replace selected text, or the whole focused field when nothing is selected. Manual cleanup works without it.")
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
+            if permissions.accessibility {
+                Text("Assist can read highlighted text and replace it in editable fields. Chat only reads a selection when you use the selection placeholder or insert selected text.")
+                    .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+        } header: {
+            Text("Text in other apps")
+        }
+    }
+}
+
+struct AssistShortcutSettings: View {
+    @ObservedObject private var session = AssistSession.shared
+    @ObservedObject private var permissions = Permissions.shared
+    @ObservedObject private var l10n = L10n.shared
+    @AppStorage(DefaultsKey.assistShortcutEnabled) private var enabled = false
+    @AppStorage(DefaultsKey.assistShortcut) private var binding = GlobalShortcut.assistDefault.storageValue
+
+    var body: some View {
+        Section("Shortcuts") {
             if !session.lastFailure.isEmpty {
                 Text(session.lastFailure).font(.caption).foregroundStyle(.orange)
                     .fixedSize(horizontal: false, vertical: true)
@@ -84,20 +99,19 @@ struct AssistSelectionSettings: View {
                         session.sync()
                     }
                 }
-                Text("Press keys together or tap a modifier up to three times. Left and right modifiers are distinct. A single letter takes over that key in other apps.")
+                Text("Record a combination or tap a left or right modifier up to three times. Single letters override typing in other apps.")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 if session.unavailable {
                     Text(l10n.s.shortcutUnavailable).foregroundStyle(.orange)
                 } else if permissions.accessibility {
                     let shortcut = AssistBinding.label(binding)
-                    Text("Highlight text or place the caret in an editable field and press \(shortcut). With no selection, Assist reviews the entire field. Use ⌘Z in the editor to undo.")
+                    Text("Press \(shortcut) to use the selection or, with just a cursor, the whole field. Pin tools to show them first in the / menu.")
                         .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
             }
-        } header: {
-            Text("Text in other apps")
-                .onAppear { permissions.setActivePermissionSurface(demand, visible: true) }
-                .onDisappear { permissions.setActivePermissionSurface(demand, visible: false) }
+            if enabled && !permissions.accessibility {
+                Button("Set up Accessibility…") { AssistGuide.shared.start() }
+            }
         }
     }
 }

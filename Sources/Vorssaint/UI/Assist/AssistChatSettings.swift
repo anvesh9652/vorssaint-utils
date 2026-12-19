@@ -14,11 +14,31 @@ struct AssistChatSettings: View {
     @AppStorage("assist.chat.system") private var system = ""
     @AppStorage("assist.chat.tools") private var tools = false
     @AppStorage("assist.chat.autoCopy") private var autoCopy = false
+    private enum Tab: String, CaseIterable {
+        case general = "General", prompt = "System prompt", commands = "Commands", tools = "Tools"
+    }
+    @State private var tab = Tab.general
     @State private var editing: ChatPreset?
 
     var body: some View {
-        Form {
-            Section("Conversation") {
+        VStack(spacing: 0) {
+            Picker("Chat settings", selection: $tab) {
+                ForEach(Tab.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }.pickerStyle(.segmented).labelsHidden().padding(.horizontal, 20).padding(.top, 14)
+            Form {
+                switch tab {
+                case .general: general
+                case .prompt: prompt
+                case .commands: commands
+                case .tools: toolSettings
+                }
+            }.formStyle(.grouped).id(tab)
+        }
+    }
+
+    private var general: some View {
+        Group {
+            Section("Launch") {
                 Button("Open Chat") { chat.show() }
                 Toggle("Global shortcut", isOn: $enabled)
                     .onChange(of: enabled) { _, _ in AssistSession.shared.sync() }
@@ -35,6 +55,8 @@ struct AssistChatSettings: View {
                     }
                     if chat.keyFailed { Text("Shortcut unavailable. Record another combination or check Accessibility.").foregroundStyle(.orange) }
                 }
+            }
+            Section("Conversation") {
                 Picker("Start fresh after inactivity", selection: $minutes) {
                     Text("15 minutes").tag(15)
                     Text("30 minutes").tag(30)
@@ -47,6 +69,8 @@ struct AssistChatSettings: View {
                     Text("Return").tag(false)
                     Text("⌘ Return").tag(true)
                 }
+            }
+            Section("Responses") {
                 Toggle("Show reasoning when available", isOn: $reasoning)
                 Toggle("Auto-copy completed replies", isOn: $autoCopy)
                     .help("Skips copying if you changed the clipboard while waiting.")
@@ -54,6 +78,11 @@ struct AssistChatSettings: View {
                 Text("Rates include wait time. ≈ indicates estimated tokens when the provider omits usage.")
                     .font(.caption).foregroundStyle(.secondary)
             }
+        }
+    }
+
+    private var prompt: some View {
+        Group {
             Section("System prompt") {
                 TextField("Optional instructions for new chats", text: $system, axis: .vertical)
                     .lineLimit(3...10).textFieldStyle(.roundedBorder)
@@ -65,6 +94,11 @@ struct AssistChatSettings: View {
                           systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
                 }
             }
+        }
+    }
+
+    private var toolSettings: some View {
+        Group {
             Section("Tool calling") {
                 Toggle("Let the model use tools", isOn: $tools)
                 Text("Requires a model that supports function calls. Web requests may incur provider charges. The + menu can still request a single web search.")
@@ -73,6 +107,11 @@ struct AssistChatSettings: View {
                     ChatToolToggle(tool: tool).disabled(!tools)
                 }
             }
+        }
+    }
+
+    private var commands: some View {
+        Group {
             Section("Chat commands") {
                 Text("Type / in Chat to insert a prompt. Use {{topic}} for a field, {{date}} or {{time}} for local values. Review the draft before sending.")
                     .foregroundStyle(.secondary)
@@ -92,8 +131,9 @@ struct AssistChatSettings: View {
                     Button("Add command") { editing = ChatPreset(name: "", template: "") }
                 }
             }
-        }.formStyle(.grouped)
+        }
     }
+
 }
 
 private struct ChatPresetEditor: View {
