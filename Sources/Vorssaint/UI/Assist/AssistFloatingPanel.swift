@@ -24,7 +24,7 @@ class AssistFloatingPanel: NSPanel, NSWindowDelegate {
         let stored = defaults.string(forKey: key + "Size").map(NSSizeFromString) ?? .zero
         requestedHeight = stored.height
         let width = min(area.width, max(minimum.width, stored.width > 0 ? stored.width : size.width))
-        let height = min(area.height, max(minimum.height, requestedHeight > 0 ? requestedHeight : size.height))
+        let height = min(area.height, max(minimum.height, !automatic && requestedHeight > 0 ? requestedHeight : size.height))
         anchor = saved ?? CGPoint(x: area.midX - width / 2,
                                   y: area.midY + (automatic ? min(240, area.height * 0.32) : height / 2))
         contentMinSize = CGSize(width: min(area.width, minimum.width), height: min(area.height, minimum.height))
@@ -56,6 +56,7 @@ class AssistFloatingPanel: NSPanel, NSWindowDelegate {
         resizing = false
         saveSize()
         rememberPosition()
+        if automatic { fitContent(contentHeight) }
     }
 
     private func saveSize() {
@@ -63,7 +64,7 @@ class AssistFloatingPanel: NSPanel, NSWindowDelegate {
         UserDefaults.standard.set(NSStringFromSize(size), forKey: key + "Size")
     }
 
-    private var contentHeight: CGFloat = 106
+    private var contentHeight: CGFloat = 80
 
     func resumeFitting() {
         requestedHeight = 0
@@ -76,9 +77,10 @@ class AssistFloatingPanel: NSPanel, NSWindowDelegate {
         guard !inLiveResize, !resizing, let area = screen?.visibleFrame else { return }
         fitting = true
         defer { fitting = false }
-        let minimum = min(max(106, ceil(height) + 2), 230, area.height)
+        let minimum = min(max(80, ceil(height) + 2), 230, area.height)
         if contentMinSize.height != minimum { contentMinSize.height = minimum }
-        let target = requestedHeight > 0 ? requestedHeight : min(ceil(height) + 2, 560)
+        // Manual height caps growth. Never fill unused space in a new or short conversation.
+        let target = min(ceil(height) + 2, requestedHeight > 0 ? requestedHeight : 560)
         let size = CGSize(width: frame.width, height: max(minimum, target))
         let rect = AssistPanelSize.placed(topLeft: anchor, size: size, within: area)
         if rect != frame { setFrame(rect, display: true) }

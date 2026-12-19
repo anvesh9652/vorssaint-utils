@@ -123,8 +123,8 @@ final class AssistChat: ObservableObject {
         window.contentView = host
         panel?.orderOut(nil)
         panel = window
-        window.restore("assist.chat", on: screen, size: CGSize(width: 680, height: turns.isEmpty ? 106 : 260),
-                       minimum: CGSize(width: 490, height: 106), automatic: true)
+        window.restore("assist.chat", on: screen, size: CGSize(width: 680, height: 80),
+                       minimum: CGSize(width: 490, height: 80), automatic: true)
         window.makeKeyAndOrderFront(nil)
         focus = UUID()
     }

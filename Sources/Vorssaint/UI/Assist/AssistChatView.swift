@@ -100,7 +100,7 @@ struct AssistChatView: View {
                     .disabled(chat.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || preset != nil)
                     .help("Send")
             }
-        }.font(.system(size: 15)).buttonStyle(.plain).padding(.horizontal, 18).padding(.vertical, 16)
+        }.font(.system(size: 15)).buttonStyle(.plain).padding(.horizontal, 18).padding(.top, 13).padding(.bottom, 7)
     }
 
     private var suggestions: some View {
@@ -191,7 +191,7 @@ struct AssistChatView: View {
             } label: { Image(systemName: "gearshape").frame(width: 24, height: 26) }.help("Chat settings")
             Button { chat.hide() } label: { Image(systemName: "xmark").frame(width: 24, height: 26) }.help("Close (Esc)")
         }.buttonStyle(.plain).font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
-            .padding(.horizontal, 18).frame(minHeight: 46)
+            .padding(.horizontal, 18).frame(minHeight: 32)
             .overlay(alignment: .top) { Divider() }
     }
 
