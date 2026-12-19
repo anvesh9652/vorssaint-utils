@@ -1,0 +1,153 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Vorssaint
+
+import SwiftUI
+import ApplicationServices
+
+struct AssistSelectionSettings: View {
+    @ObservedObject private var permissions = Permissions.shared
+    @ObservedObject private var l10n = L10n.shared
+    @ObservedObject private var session = AssistSession.shared
+    @AppStorage(DefaultsKey.assistShortcutEnabled) private var enabled = false
+    @AppStorage(DefaultsKey.assistShortcut) private var binding = GlobalShortcut.assistDefault.storageValue
+
+    var body: some View {
+        Section {
+            HStack {
+                Label(l10n.s.permissionAccessibility, systemImage: "accessibility")
+                Spacer()
+                if permissions.accessibility {
+                    Label(l10n.s.permissionGranted, systemImage: "checkmark.circle.fill")
+                        .foregroundStyle(.green)
+                } else {
+                    Button(l10n.s.permissionOpenSettings) { AssistGuide.shared.start() }
+                        .buttonStyle(.borderedProminent)
+                }
+            }
+            if !permissions.accessibility {
+                Text("Accessibility gives Relay broad control of your Mac. Assist uses it to read and replace a selection when you press the shortcut. Manual cleanup works without it.")
+                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            Toggle(l10n.s.quickToolShortcutToggle, isOn: $enabled)
+                .onChange(of: enabled) { _, _ in session.sync() }
+            if enabled {
+                ShortcutPreferenceRow(role: .assist, isEnabled: enabled) { session.sync() }
+                if session.unavailable {
+                    Text(l10n.s.shortcutUnavailable).foregroundStyle(.orange)
+                } else if permissions.accessibility {
+                    let shortcut = GlobalShortcut(storageValue: binding) ?? .assistDefault
+                    Text("Select text in another app and press \(shortcut.displayString). Review the result before replacing. Use ⌘Z in the editor to undo.")
+                        .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        } header: {
+            Text("Use a selection from another app")
+        }
+    }
+}
+
+/// A temporary movable instruction card stays beside System Settings. Relay
+/// does not inspect the system window, automate clicks or request other grants.
+@MainActor
+final class AssistGuide {
+    static let shared = AssistGuide()
+    private var panel: NSPanel?
+    private let demand = UUID()
+    func start() {
+        guard AppFeature.assist.isAvailable else { return }
+        PermissionGuideOverlay.shared.dismiss()
+        if panel == nil {
+            let host = NSHostingView(rootView: AssistGuideCard())
+            let window = NSPanel(contentRect: .zero, styleMask: [.nonactivatingPanel, .titled, .fullSizeContentView],
+                                 backing: .buffered, defer: false)
+            window.titleVisibility = .hidden
+            window.titlebarAppearsTransparent = true
+            window.isMovableByWindowBackground = true
+            window.isReleasedWhenClosed = false
+            window.level = .floating
+            window.hidesOnDeactivate = false
+            window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+            window.contentView = host
+            window.setContentSize(host.fittingSize)
+            if let frame = (NSScreen.withMouse ?? NSScreen.main)?.visibleFrame {
+                window.setFrameTopLeftPoint(NSPoint(x: frame.minX + 16, y: frame.maxY - 42))
+            }
+            panel = window
+        }
+        Permissions.shared.setActivePermissionSurface(demand, visible: true)
+        panel?.orderFrontRegardless()
+        Permissions.shared.openAccessibilitySettings()
+    }
+
+    func dismiss() {
+        guard let panel else { return }
+        panel.orderOut(nil)
+        panel.contentView = nil
+        self.panel = nil
+        Permissions.shared.setActivePermissionSurface(demand, visible: false)
+    }
+}
+
+private struct AssistGuideCard: View {
+    @ObservedObject private var permissions = Permissions.shared
+    @ObservedObject private var l10n = L10n.shared
+    @State private var missing = false
+    private let url = Bundle.main.bundleURL
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 13) {
+            HStack {
+                Image(nsImage: NSWorkspace.shared.icon(forFile: url.path))
+                    .resizable().frame(width: 30, height: 30)
+                Text("Relay Utilities · Assist").font(.headline)
+                Spacer()
+                Button { AssistGuide.shared.dismiss() } label: {
+                    Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                }.buttonStyle(.plain).accessibilityLabel(l10n.s.uninstallerCancel)
+            }
+            if permissions.accessibility {
+                Label(l10n.s.permissionGranted, systemImage: "checkmark.circle.fill")
+                    .font(.title2.weight(.semibold)).foregroundStyle(.green)
+                Text("Relay has access. Return to Assist to set your shortcut and try it in TextEdit.")
+                Button("Return to Assist") {
+                    AssistGuide.shared.dismiss()
+                    SettingsRouter.shared.page = .assist
+                    appDelegate()?.openSettingsWindow()
+                }.buttonStyle(.borderedProminent)
+            } else {
+                Text("System Settings → Privacy & Security → Accessibility")
+                    .font(.callout).foregroundStyle(.secondary)
+                Text(missing ? "Add the running copy" : "Turn on Relay Utilities").font(.title3.bold())
+                Text(missing
+                     ? "Drag this app into the list. If dragging is unavailable, click +, choose the app below, then click Open."
+                     : "Find Relay Utilities in the list and turn on its switch. Authenticate with macOS if asked.")
+                HStack {
+                    Image(nsImage: NSWorkspace.shared.icon(forFile: url.path)).resizable().frame(width: 40, height: 40)
+                    VStack(alignment: .leading) {
+                        Text(url.lastPathComponent).fontWeight(.medium)
+                        Text(url.deletingLastPathComponent().path).font(.caption).foregroundStyle(.secondary)
+                            .lineLimit(2).truncationMode(.middle)
+                    }
+                    Spacer()
+                    Image(systemName: "hand.draw").foregroundStyle(.secondary)
+                }
+                .padding(10).background(Color.accentColor.opacity(0.10), in: RoundedRectangle(cornerRadius: 10))
+                .contentShape(Rectangle())
+                .onDrag { NSItemProvider(object: url as NSURL) }
+                .help(url.path)
+                HStack {
+                    Button(missing ? "Back" : "Not listed?") { missing.toggle() }
+                    Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+                }
+                Divider()
+                HStack {
+                    Text("Waiting for access…").foregroundStyle(.secondary).font(.caption)
+                    Spacer()
+                    Button(l10n.s.permissionOpenSettings) { Permissions.shared.openAccessibilitySettings() }
+                }
+            }
+        }
+        .padding(18).frame(width: 344, alignment: .leading)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+}

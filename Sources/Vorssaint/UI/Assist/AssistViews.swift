@@ -19,7 +19,12 @@ struct AssistSettings: View {
                         .background(Color.accentColor.gradient, in: RoundedRectangle(cornerRadius: 13))
                         .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("Assist").font(.title2.bold())
+                        HStack {
+                            Text("Assist").font(.title2.bold())
+                            Text("Phase 3").font(.caption.weight(.medium)).foregroundStyle(Color.accentColor)
+                                .padding(.horizontal, 7).padding(.vertical, 3)
+                                .background(Color.accentColor.opacity(0.1), in: Capsule())
+                        }
                         Text(strings.detail).foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -29,6 +34,7 @@ struct AssistSettings: View {
                     Label(l10n.s.panelShowItem, systemImage: "wrench.and.screwdriver")
                 }
             }
+            AssistSelectionSettings()
             Section(strings.tool) {
                 AssistEditor(compact: false)
                     .padding(.vertical, 6)

@@ -819,6 +819,8 @@ enum DefaultsKey {
     static let recorderSharingEnabled = "recorderSharingEnabled"
     static let panelUtilityScreenRecorder = "panelUtilityScreenRecorder"
     static let panelUtilityAssist = "panelUtilityAssist"
+    static let assistShortcut = "assistShortcut"
+    static let assistShortcutEnabled = "assistShortcutEnabled"
     static let assistKeepIndentation = "assistKeepIndentation"
     static let panelUtilityPortManager = "panelUtilityPortManager"
 
@@ -2000,6 +2002,8 @@ enum Defaults {
         DefaultsKey.recorderSharingEnabled: true,
         DefaultsKey.panelUtilityScreenRecorder: true,
         DefaultsKey.panelUtilityAssist: true,
+        DefaultsKey.assistShortcut: GlobalShortcut.assistDefault.storageValue,
+        DefaultsKey.assistShortcutEnabled: false,
         DefaultsKey.assistKeepIndentation: false,
         DefaultsKey.panelUtilityPortManager: true,
         DefaultsKey.screenshotShowCaptureMenuOnShortcut: true,

@@ -22,10 +22,23 @@ enum AssistTests {
             }
         }
         suite.expect(!AppFeature.assist.installedByDefault, "Assist is optional")
-        suite.expect(AppFeature.assist.permissions.isEmpty && !AppFeature.assist.monitorsPermissionChanges,
-                     "local cleanup needs no grants or polling")
+        suite.expect(AppFeature.assist.permissions == [.accessibility] && !AppFeature.assist.monitorsPermissionChanges,
+                     "selection access is on demand without background polling")
         suite.expect(Defaults.registeredDefaults[DefaultsKey.assistKeepIndentation] as? Bool == false,
                      "leading spaces are trimmed by default")
+        for available in [false, true] {
+            for enabled in [false, true] {
+                let active = AppFeature.activeFeatures(using: .accessibility,
+                    isAvailable: { $0 == .assist && available },
+                    boolFor: { $0 == DefaultsKey.assistShortcutEnabled && enabled }, stringFor: { _ in nil })
+                suite.expect(active.contains(.assist) == (enabled && available),
+                             "Only installed shortcut users need selection access")
+            }
+        }
+        suite.expect(AppFeature.assist.onboardingPermissions.isEmpty, "Do not prompt during onboarding")
+        suite.expect(GlobalShortcutRole.assist.feature == .assist &&
+                     GlobalShortcutRole.assist.requiredEnableKeys == [DefaultsKey.assistShortcutEnabled],
+                     "The recorder and feature share one shortcut gate")
         for language in AppLanguage.allCases {
             let s = AssistStrings(language)
             suite.expect([s.tool, s.detail, s.indent, s.input, s.preview, s.sample, s.failed].allSatisfy { !$0.isEmpty },

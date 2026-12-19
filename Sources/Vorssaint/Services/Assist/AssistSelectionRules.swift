@@ -1,0 +1,120 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Vorssaint
+
+import Foundation
+
+enum AssistSelectionRules {
+    enum CaptureDecision: Equatable {
+        case selection(String)
+        case noSelection
+        case copy
+        case conflictingSelection
+    }
+
+    static func capture(selection: String?, range: NSRange?) -> CaptureDecision {
+        if let selection, !selection.isEmpty {
+            return range?.length == 0 ? .conflictingSelection : .selection(selection)
+        }
+        // Never synthesize Copy at an empty caret. Some editors copy the entire line.
+        guard let range, range.length > 0 else { return .noSelection }
+        return .copy
+    }
+
+    static func editable(role: String, reported: Bool?, valueSettable: Bool,
+                         rangeSettable: Bool, editableAncestor: Bool) -> Bool {
+        if let reported { return reported }
+        if editableAncestor && rangeSettable { return true }
+        guard ["AXTextField", "AXTextArea", "AXComboBox"].contains(role) else { return false }
+        return valueSettable || (role == "AXTextField" && rangeSettable)
+    }
+
+    static func substring(_ value: String, range: NSRange) -> String? {
+        // AX uses UTF-16. Foundation can repair a raw split surrogate when
+        // bridging the substring to Swift, which would change the input.
+        let text = value as NSString
+        guard range.location >= 0, range.location <= text.length,
+              range.length >= 0, range.length <= text.length - range.location else { return nil }
+        let end = range.location + range.length
+        let lowSurrogates: ClosedRange<unichar> = 0xDC00...0xDFFF
+        guard range.location == text.length || !lowSurrogates.contains(text.character(at: range.location)),
+              end == text.length || !lowSurrogates.contains(text.character(at: end)) else { return nil }
+        return text.substring(with: range)
+    }
+
+    static func sameText(_ left: String?, _ right: String?) -> Bool {
+        switch (left, right) {
+        case (nil, nil): return true
+        case (var left?, var right?):
+            return left.withUTF8 { leftBytes in
+                right.withUTF8 { rightBytes in
+                    guard leftBytes.count == rightBytes.count else { return false }
+                    guard let leftStart = leftBytes.baseAddress, let rightStart = rightBytes.baseAddress else {
+                        return leftBytes.isEmpty
+                    }
+                    return memcmp(leftStart, rightStart, leftBytes.count) == 0
+                }
+            }
+        default: return false
+        }
+    }
+
+    static func selectedCopyIsOwned(before: Int, after: Int, source: String?, bundleID: String?) -> Bool {
+        guard after > before, after - before == 1 else { return false }
+        if let source, let bundleID { return source == bundleID }
+        return true
+    }
+
+    static func focusedDescendant<Element>(
+        of root: Element, maxNodes: Int = 128, maxDepth: Int = 10,
+        children: (Element) -> [Element], isFocused: (Element) -> Bool,
+        continueSearching: () -> Bool
+    ) -> Element? {
+        var pending = [(root, 0)]
+        var next = 0
+        while next < pending.count, next < maxNodes, continueSearching() {
+            let (element, depth) = pending[next]
+            next += 1
+            if isFocused(element) { return element }
+            if depth < maxDepth {
+                pending.append(contentsOf: children(element).prefix(maxNodes - pending.count)
+                    .map { ($0, depth + 1) })
+            }
+        }
+        return nil
+    }
+}
+
+enum AssistSelectionError: LocalizedError {
+    case permission
+    case changed
+    case protected
+    case multipleSelections
+    case unsupported
+    case empty
+    case clipboard
+    case timedOut
+    case cannotPaste
+
+    var errorDescription: String? {
+        switch self {
+        case .permission:
+            return "Allow this app in System Settings → Privacy & Security → Accessibility to use Assist."
+        case .changed:
+            return "The active app, text field, or selection changed. Run the action again on the intended text."
+        case .protected:
+            return "Assist cannot read protected text."
+        case .multipleSelections:
+            return "Select one contiguous range and try again."
+        case .unsupported:
+            return "The app did not expose the text. Select it explicitly or enter it manually."
+        case .empty:
+            return "Select some text first, then press the shortcut again."
+        case .clipboard:
+            return "Assist could not preserve or verify the clipboard. Try again or copy the text manually."
+        case .timedOut:
+            return "The target app or clipboard did not respond in time. Try again."
+        case .cannotPaste:
+            return "Assist could not verify that this field can be replaced safely. Copy the result to paste it manually."
+        }
+    }
+}

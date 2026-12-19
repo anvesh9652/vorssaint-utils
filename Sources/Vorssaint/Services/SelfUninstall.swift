@@ -190,6 +190,7 @@ enum SelfUninstall {
         ScreenTextService.shared.suspend()
         CameraPreviewService.shared.suspend()
         RadialMenuService.shared.suspend()
+        MainActor.assumeIsolated { AssistSession.shared.suspend() }
         ScratchpadService.shared.suspend()
         CommandBarService.shared.suspend()
         PreciseVolumeRollerService.shared.suspend()

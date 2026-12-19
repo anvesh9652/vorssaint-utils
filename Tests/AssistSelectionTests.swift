@@ -1,0 +1,133 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Vorssaint
+
+import AppKit
+
+func runAssistSelectionTests(_ suite: TestSuite) {
+    let caret = NSRange(location: 2, length: 0)
+    let selected = NSRange(location: 0, length: 5)
+
+    suite.expect(AssistSelectionRules.capture(selection: "hello", range: selected) == .selection("hello"),
+                 "Read a selected range")
+    suite.expect(AssistSelectionRules.capture(selection: "", range: caret) == .noSelection,
+                 "A caret never selects a field")
+    suite.expect(AssistSelectionRules.capture(selection: nil, range: nil) == .noSelection,
+                 "Never copy from an unknown selection")
+    suite.expect(AssistSelectionRules.capture(selection: nil, range: selected) == .copy,
+                 "An inaccessible but nonempty range permits a guarded copy")
+    suite.expect(AssistSelectionRules.capture(selection: "hello", range: caret) == .conflictingSelection,
+                 "Reject conflicting input")
+    suite.expect(AssistSelectionRules.capture(selection: "page", range: nil) == .selection("page"),
+                 "Read-only web selections can still be previewed")
+    suite.expect(!AssistSelectionRules.editable(role: "AXTextArea", reported: nil, valueSettable: false,
+                                           rangeSettable: true, editableAncestor: false),
+                 "A selection range alone does not make terminal scrollback editable")
+    suite.expect(!AssistSelectionRules.editable(role: "AXTextArea", reported: false, valueSettable: true,
+                                           rangeSettable: true, editableAncestor: true),
+                 "Explicit read-only state defeats inferred editability")
+    suite.expect(AssistSelectionRules.editable(role: "AXGroup", reported: nil, valueSettable: false,
+                                          rangeSettable: true, editableAncestor: true),
+                 "A rich editor identified as its own editable ancestor permits editing")
+    suite.expect(AssistSelectionRules.substring("a😀b", range: NSRange(location: 1, length: 2)) == "😀",
+                 "AX ranges count Unicode UTF-16 code units")
+    suite.expect(AssistSelectionRules.substring("a😀b", range: NSRange(location: 1, length: 1)) == nil,
+                 "An invalid surrogate split never creates lossy input")
+    suite.expect(!AssistSelectionRules.sameText("é", "e\u{0301}"),
+                 "Text equivalence for paste also distinguishes changed UTF-16 representations")
+    suite.expect(AssistSelectionRules.sameText("  text\n", "  text\n"),
+                 "Whitespace and newlines are preserved exactly")
+    suite.expect(AssistSelectionRules.selectedCopyIsOwned(before: 50, after: 51, source: nil, bundleID: nil),
+                 "A fresh copy can carry bytes identical to the prior pasteboard")
+    suite.expect(!AssistSelectionRules.selectedCopyIsOwned(before: 50, after: 50, source: nil, bundleID: nil),
+                 "Reading unchanged pasteboard bytes cannot stand in for Copy")
+    suite.expect(!AssistSelectionRules.selectedCopyIsOwned(before: 50, after: 52, source: nil, bundleID: nil),
+                 "Multiple writes during Copy are ambiguous")
+    suite.expect(!AssistSelectionRules.selectedCopyIsOwned(before: 50, after: 51, source: "other", bundleID: "editor"),
+                 "A different pasteboard source is never accepted")
+
+    let children = ["window": ["unfocused", "group"], "group": ["editor"]]
+    let found = AssistSelectionRules.focusedDescendant(of: "window", children: { children[$0] ?? [] },
+                                                  isFocused: { $0 == "editor" }, continueSearching: { true })
+    suite.expect(found == "editor", "A container can resolve its explicitly focused descendant")
+    let ambiguous = AssistSelectionRules.focusedDescendant(of: "window", children: { children[$0] ?? [] },
+                                                      isFocused: { _ in false }, continueSearching: { true })
+    suite.expect(ambiguous == nil, "The first text field is never picked without explicit focus")
+    let bounded = AssistSelectionRules.focusedDescendant(of: "window", maxNodes: 3, maxDepth: 2,
+        children: { children[$0] ?? [] }, isFocused: { $0 == "editor" }, continueSearching: { true })
+    suite.expect(bounded == nil, "Focus discovery obeys the node budget")
+    let cancelled = AssistSelectionRules.focusedDescendant(of: "window", children: { children[$0] ?? [] },
+        isFocused: { $0 == "editor" }, continueSearching: { false })
+    suite.expect(cancelled == nil, "Cancelled focus discovery stops before inspecting the tree")
+
+    testAssistSelectionPasteboard(suite)
+}
+
+private func testAssistSelectionPasteboard(_ suite: TestSuite) {
+    let board = NSPasteboard.withUniqueName()
+    defer { board.releaseGlobally() }
+    let custom = NSPasteboard.PasteboardType("test.vorssaint.assist.custom")
+    let first = NSPasteboardItem()
+    first.setString("line\n😀", forType: .string)
+    first.setData(Data([7, 8, 9]), forType: custom)
+    let generated = NSPasteboard.PasteboardType("org.nspasteboard.AutoGeneratedType")
+    first.setData(Data(), forType: generated)
+    let second = NSPasteboardItem()
+    second.setString("file:///tmp/vorssaint-assist-fixture", forType: .fileURL)
+    board.clearContents()
+    suite.expect(board.writeObjects([first, second]), "The private board accepts both fixture items")
+
+    do {
+        let paste = AssistSelectionPasteboard(board: board)
+        try paste.save(check: {})
+        try paste.write("replacement")
+        suite.expect(board.string(forType: .string) == "replacement", "The clipboard carries the paste result")
+        suite.expect(board.types?.contains(.init("org.nspasteboard.TransientType")) == true,
+                     "Temporary clipboard writes are marked for history suppression")
+        suite.expect(paste.restore(), "The clipboard can be restored while Assist owns it")
+        let restored = board.pasteboardItems ?? []
+        suite.expect(restored.first?.types.contains(generated) == true, "Retain dictation markers on restore")
+        suite.expect(restored.count == 2, "Restoration preserves the number and order of native items")
+        suite.expect(restored.first?.data(forType: custom) == Data([7, 8, 9]),
+                     "Restoration preserves formats outside plain text and text markup")
+        suite.expect(restored.first?.string(forType: .string) == "line\n😀",
+                     "Restoration preserves raw text including Unicode and newlines")
+        suite.expect(restored.last?.string(forType: .fileURL) == "file:///tmp/vorssaint-assist-fixture",
+                     "Restoration preserves a real file URL representation")
+        suite.expect(paste.ignoredChangeCount == board.changeCount, "History skips the restored change count")
+
+        let newer = AssistSelectionPasteboard(board: board)
+        try newer.save(check: {})
+        try newer.write("transient")
+        board.clearContents()
+        board.setString("new user copy", forType: .string)
+        suite.expect(newer.restore(), "Losing clipboard ownership is an ordinary completion")
+        suite.expect(board.string(forType: .string) == "new user copy",
+                     "Restoration never overwrites a newer clipboard owner")
+        suite.expect(newer.ignoredChangeCount != board.changeCount, "History can still observe the user's later copy")
+
+        let copy = AssistSelectionPasteboard(board: board)
+        try copy.save(check: {})
+        let originalCount = try copy.expectCurrentContents()
+        let stale = try copy.acceptCopy(from: nil, after: originalCount)
+        suite.expect(stale == nil, "An unchanged board provides no text to the capture flow")
+        board.clearContents()
+        board.setString("new user copy", forType: .string)
+        let fresh = try copy.acceptCopy(from: nil, after: originalCount)
+        let contents = try fresh.flatMap(copy.copiedText)
+        suite.expect(contents == "new user copy", "A verified fresh copy with identical bytes is accepted")
+        suite.expect(copy.restore(), "Selection capture can restore the previous clipboard")
+    } catch {
+        suite.expect(false, "Clipboard transaction threw on a private board: \(error)")
+    }
+
+    board.clearContents()
+    board.setString("concealed fixture", forType: .string)
+    board.setData(Data(), forType: .init("org.nspasteboard.ConcealedType"))
+    let concealedCount = board.changeCount
+    do {
+        try AssistSelectionPasteboard(board: board).save(check: {})
+        suite.expect(false, "Concealed pasteboard data must not be captured into a snapshot")
+    } catch {
+        suite.expect(board.changeCount == concealedCount, "Refusing a protected snapshot leaves the clipboard alone")
+    }
+}

@@ -14,7 +14,7 @@ struct MetricsTests {
             suite.finish()
         }
         let groups: [(String, () -> Void)] = [
-            ("assist", { AssistTests.run(suite) }),
+            ("assist", { AssistTests.run(suite); runAssistSelectionTests(suite) }),
             ("harness", {
                 TestHarnessTests.run(suite)
                 PreferenceNamespaceTests.run(suite)
