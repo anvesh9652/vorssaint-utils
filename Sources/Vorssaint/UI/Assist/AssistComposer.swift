@@ -140,11 +140,19 @@ private struct AssistInput: NSViewRepresentable {
         field.isEnabled = enabled
         if enabled && coordinator.focus != focus {
             coordinator.focus = focus
-            DispatchQueue.main.async { [weak field] in
-                guard let field, field.isEnabled else { return }
-                field.window?.makeFirstResponder(field)
+            // The nonactivating panel can reset its first responder while it
+            // becomes key. Repeat the initial request once after that transition.
+            let initial = autoFocus && field.window?.isKeyWindow != true
+            let request = { [weak field] in
+                guard let field, field.isEnabled, let window = field.window, window.isKeyWindow else { return }
+                if initial && window.firstResponder is NSTextView { return }
+                window.makeFirstResponder(field)
                 field.currentEditor()?.selectedRange = NSRange(location: field.stringValue.utf16.count, length: 0)
             }
+            DispatchQueue.main.async { request() }
+            if autoFocus { DispatchQueue.main.asyncAfter(deadline: .now() + 0.10) {
+                if field.window?.firstResponder is NSWindow { request() }
+            } }
         }
     }
     final class Coordinator: NSObject, NSTextFieldDelegate {
