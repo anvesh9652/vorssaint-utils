@@ -4,6 +4,15 @@
 import Foundation
 
 enum AssistSelectionRules {
+    static func chromiumFramework(_ name: String, hasSwiftShader: () -> Bool) -> Bool {
+        guard name.hasSuffix(".framework") else { return false }
+        if name.hasSuffix(" Framework.framework"),
+           ["Electron", "Codex", "Chrome", "Chromium", "Brave", "Edge", "Arc", "Vivaldi", "Opera"]
+            .contains(where: name.contains) { return true }
+        // Embedded Chromium distributions often rebrand the engine framework.
+        return hasSwiftShader()
+    }
+
     enum CaptureDecision: Equatable {
         case selection(String)
         case field(String)

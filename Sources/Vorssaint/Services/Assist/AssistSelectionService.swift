@@ -207,7 +207,7 @@ final class AssistSelectionService {
                                            range: NSRange?) throws {
         try ax.verify(focus, unchanged: false)
         guard focus.windowScoped || (ax.range(focus.element) == range
-            && AssistSelectionRules.sameText(ax.value(focus.element), focus.value)) else {
+            && AssistSelectionRules.sameText(ax.value(focus.element, originalCaret: focus.editable ? focus.range : nil), focus.value)) else {
             try ax.check()
             throw AssistSelectionError.changed
         }

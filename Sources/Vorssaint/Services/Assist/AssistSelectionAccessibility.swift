@@ -51,10 +51,22 @@ struct AssistSelectionAccessibility {
     static func usesChromium(_ app: NSRunningApplication) -> Bool {
         guard let frameworks = app.bundleURL?.appendingPathComponent("Contents/Frameworks") else { return false }
         let names = (try? FileManager.default.contentsOfDirectory(atPath: frameworks.path)) ?? []
-        return names.contains {
-            $0 == "Electron Framework.framework" || $0.hasSuffix(" Framework.framework")
-                && ["Chrome", "Chromium", "Brave", "Edge", "Arc", "Vivaldi", "Opera"].contains(where: $0.contains)
+        return names.contains { name in
+            AssistSelectionRules.chromiumFramework(name) {
+                let framework = frameworks.appendingPathComponent(name)
+                return ["Libraries", "Versions/Current/Libraries"].contains { folder in
+                    FileManager.default.fileExists(atPath: framework
+                        .appendingPathComponent(folder + "/libvk_swiftshader.dylib").path)
+                }
+            }
         }
+    }
+
+    private func needsEditor(_ field: AXUIElement?, browser: Bool) -> Bool {
+        guard let field else { return true }
+        // Chromium can initially report a placeholder instead of the editor.
+        guard browser, range(field) == nil else { return false }
+        return selectedText(field, range: nil, value: nil)?.isEmpty != false
     }
 
     func discover() throws -> AssistSelectionFocus {
@@ -63,13 +75,13 @@ struct AssistSelectionAccessibility {
         var raw = focusedElement()
         try checkProtected(raw)
         var field = control(from: raw)
-        if field == nil {
-            let browser = Self.usesChromium(app)
+        let browser = (field.map { range($0) == nil } ?? true) && Self.usesChromium(app)
+        if needsEditor(field, browser: browser) {
             _ = set(application, "AXManualAccessibility", kCFBooleanTrue)
             if browser { _ = set(application, "AXEnhancedUserInterface", kCFBooleanTrue) }
             let start = ProcessInfo.processInfo.systemUptime
             let retryUntil = min(deadline, start + (browser ? 2.55 : 0.22))
-            while field == nil, ProcessInfo.processInfo.systemUptime < retryUntil {
+            while needsEditor(field, browser: browser), ProcessInfo.processInfo.systemUptime < retryUntil {
                 try requireFrontmost()
                 Thread.sleep(forTimeInterval: ProcessInfo.processInfo.systemUptime - start < 0.2 ? 0.015 : 0.075)
                 raw = focusedElement()
@@ -123,7 +135,7 @@ struct AssistSelectionAccessibility {
             try checkProtected(current)
             if unchanged {
                 guard range(focus.element) == focus.range,
-                      AssistSelectionRules.sameText(value(focus.element), focus.value) else {
+                      AssistSelectionRules.sameText(value(focus.element, originalCaret: focus.editable ? focus.range : nil), focus.value) else {
                     try check()
                     throw AssistSelectionError.changed
                 }
@@ -145,16 +157,18 @@ struct AssistSelectionAccessibility {
         let role = attributes[kAXRoleAttribute] as? String ?? ""
         let reportedEditable = attributes[kAXIsEditableAttribute] as? Bool
             ?? attributes["AXEditable"] as? Bool
-        let value = attributes[kAXValueAttribute] as? String
         let range = Self.range(attributes[kAXSelectedTextRangeAttribute])
-        let selection = selection(on: field, range: range, value: value,
-                                  direct: attributes[kAXSelectedTextAttribute] as? String)
+            ?? Self.singleRange(attributes[kAXSelectedTextRangesAttribute])
         let editable = AssistSelectionRules.editable(
             role: role, reported: reportedEditable,
             valueSettable: reportedEditable == nil && (isSettable(field, kAXValueAttribute)
                 || isSettable(field, kAXSelectedTextAttribute)),
             rangeSettable: reportedEditable == nil && isSettable(field, kAXSelectedTextRangeAttribute),
             editableAncestor: sameElement(Self.asElement(attributes["AXEditableAncestor"]), field))
+        let value = attributes[kAXValueAttribute] as? String
+            ?? (editable ? textForCaret(field, range: range) : nil)
+        let selection = selection(on: field, range: range, value: value,
+                                  direct: attributes[kAXSelectedTextAttribute] as? String)
         try check()
         return AssistSelectionFocus(element: field, windowScoped: false, rawFocus: rawFocus,
                                 editable: editable, range: range, value: value, selection: selection)
@@ -162,10 +176,30 @@ struct AssistSelectionAccessibility {
 
     func range(_ field: AXUIElement) -> NSRange? {
         Self.range(attribute(field, kAXSelectedTextRangeAttribute))
+            ?? Self.singleRange(attribute(field, kAXSelectedTextRangesAttribute))
     }
 
-    func value(_ field: AXUIElement) -> String? {
+    private static func singleRange(_ raw: CFTypeRef?) -> NSRange? {
+        guard let ranges = raw as? [CFTypeRef], ranges.count == 1 else { return nil }
+        return range(ranges.first)
+    }
+
+    // Some editors expose a character count and AXStringForRange without AXValue.
+    // Only request the entire string for a confirmed caret, with a bounded read.
+    private func textForCaret(_ field: AXUIElement, range: NSRange?) -> String? {
+        guard let range, range.length == 0,
+              let count = attribute(field, kAXNumberOfCharactersAttribute) as? Int,
+              count > 0, count <= 1_000_000, range.location <= count else { return nil }
+        var span = CFRange(location: 0, length: count)
+        guard let parameter = AXValueCreate(.cfRange, &span),
+              let text = parameterized(field, kAXStringForRangeParameterizedAttribute, parameter) as? String,
+              text.utf16.count == count else { return nil }
+        return text
+    }
+
+    func value(_ field: AXUIElement, originalCaret: NSRange? = nil) -> String? {
         attribute(field, kAXValueAttribute) as? String
+            ?? textForCaret(field, range: originalCaret)
     }
 
     func selectedText(_ field: AXUIElement, range: NSRange?, value: String?) -> String? {
@@ -235,9 +269,11 @@ struct AssistSelectionAccessibility {
 
     private func control(from raw: AXUIElement?) -> AXUIElement? {
         guard let raw else { return nil }
-        let state = values(raw, [kAXRoleAttribute, "AXEditableAncestor"])
+        let state = values(raw, [kAXRoleAttribute, "AXEditableAncestor", kAXIsEditableAttribute, "AXEditable"])
         if let editor = Self.asElement(state["AXEditableAncestor"]), isOwned(editor),
            isSettable(editor, kAXSelectedTextRangeAttribute) { return editor }
+        if (state[kAXIsEditableAttribute] as? Bool ?? state["AXEditable"] as? Bool) == true,
+           isSettable(raw, kAXSelectedTextRangeAttribute) { return raw }
         guard let role = state[kAXRoleAttribute] as? String,
               !["AXGroup", "AXWebArea", kAXWindowRole, kAXApplicationRole].contains(role) else { return nil }
         return raw

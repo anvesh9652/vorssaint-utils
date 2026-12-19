@@ -4,6 +4,14 @@
 import AppKit
 
 func runAssistSelectionTests(_ suite: TestSuite) {
+    for name in ["Codex Framework.framework", "Electron Framework.framework", "Google Chrome Framework.framework"] {
+        suite.expect(AssistSelectionRules.chromiumFramework(name, hasSwiftShader: { false }),
+                     "Enable delayed accessibility for " + name)
+    }
+    suite.expect(AssistSelectionRules.chromiumFramework("Custom.framework", hasSwiftShader: { true }),
+                 "Recognize rebranded Chromium frameworks")
+    suite.expect(!AssistSelectionRules.chromiumFramework("Sparkle.framework", hasSwiftShader: { false }),
+                 "Avoid Chromium retries for native apps")
     let caret = NSRange(location: 2, length: 0)
     let selected = NSRange(location: 0, length: 5)
 
