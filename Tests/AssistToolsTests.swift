@@ -228,7 +228,7 @@ enum AssistToolsTests {
         suite.expect(context.expand(["date":"today","selection":"{date}","input":"go"]) == "today {date} {date} {unknown} go",
                      "Pasted content stays literal and unsupported single braces are preserved")
         suite.expect(ChatField.allCases.count == 10 && ChatTool.allCases.count == 5, "Chat context and tool catalog")
-        let defaults = UserDefaults(suiteName: UUID().uuidString)!
+        let defaults = UserDefaults(suiteName: "vorss.tests.assist-chat-tools")!
         suite.expect(ChatTool.enabled(defaults).isEmpty, "No tool requests by default")
         defaults.set(true, forKey: "assist.chat.tools")
         suite.expect(ChatTool.enabled(defaults).allSatisfy(\.local), "External tools require separate opt-in")
