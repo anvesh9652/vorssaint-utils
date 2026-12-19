@@ -177,10 +177,8 @@ final class AssistSession: ObservableObject {
         window.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
         window.contentView = view
         guard let screen = NSScreen.withMouse ?? NSScreen.main else { close(); return }
-        let rect = screen.visibleFrame
-        window.restoreSize(within: rect.size)
-        window.setFrameTopLeftPoint(NSPoint(x: rect.midX - window.frame.width / 2,
-                                             y: rect.midY + window.frame.height / 2))
+        window.restore("assist.review", on: screen, size: AssistPanelSize.standard,
+                       minimum: AssistPanelSize.minimum, automatic: false)
         panel = window
         window.orderFrontRegardless()
         // Keep the original app's selection intact until capture finishes.
@@ -242,7 +240,6 @@ final class AssistSession: ObservableObject {
 
     private func hidePanel() {
         expiry?.cancel()
-        panel?.rememberSize()
         panel?.orderOut(nil)
         panel?.contentView = nil
         panel = nil
@@ -263,27 +260,7 @@ final class AssistSession: ObservableObject {
     }
 }
 
-private final class AssistReviewPanel: NSPanel {
-    private let sizeKey = "assist.reviewSize"
-    private var lastSize = CGSize.zero
-
-    func restoreSize(within screen: CGSize) {
-        let stored = UserDefaults.standard.string(forKey: sizeKey).map(NSSizeFromString) ?? .zero
-        lastSize = AssistPanelSize.restored(stored, within: screen)
-        contentMinSize = CGSize(width: min(screen.width, AssistPanelSize.minimum.width),
-                                height: min(screen.height, AssistPanelSize.minimum.height))
-        setContentSize(lastSize)
-        NotificationCenter.default.addObserver(self, selector: #selector(rememberSize),
-                                               name: NSWindow.didEndLiveResizeNotification, object: self)
-    }
-
-    @objc func rememberSize() {
-        guard let size = contentView?.bounds.size, size != lastSize, size.width > 0, size.height > 0 else { return }
-        UserDefaults.standard.set(NSStringFromSize(size), forKey: sizeKey)
-        lastSize = size
-    }
-
-    override var canBecomeKey: Bool { true }
+private final class AssistReviewPanel: AssistFloatingPanel {
     override func cancelOperation(_ sender: Any?) { AssistSession.shared.close() }
 }
 
@@ -336,6 +313,7 @@ private struct AssistReview: View {
             }
         }
         .padding(20).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .assistWindowHandles()
         .onChange(of: asking) { _, active in session.setConversationActive(active) }
         .onChange(of: session.result.isEmpty) { _, empty in if empty { original = false } }
     }

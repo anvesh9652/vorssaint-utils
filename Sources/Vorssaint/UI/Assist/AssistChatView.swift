@@ -52,6 +52,7 @@ struct AssistChatView: View {
         }
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 17))
         .overlay(RoundedRectangle(cornerRadius: 17).strokeBorder(Color.primary.opacity(0.13)))
+        .assistWindowHandles()
         .environment(\.openURL, OpenURLAction { url in
             ["https","http"].contains(url.scheme?.lowercased() ?? "") ? .systemAction : .discarded
         })
@@ -64,6 +65,7 @@ struct AssistChatView: View {
     private var composer: some View {
         HStack(spacing: 10) {
             Menu {
+                Button("Fit height to conversation") { chat.resumeFitting() }
                 Button("Browse commands") { chat.draft = "/"; dismissed = false; chat.focus = UUID() }.disabled(!chat.draft.isEmpty)
                 Toggle("Web search for next send", isOn: $chat.web)
                 Divider()
@@ -98,7 +100,7 @@ struct AssistChatView: View {
                     .disabled(chat.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || preset != nil)
                     .help("Send")
             }
-        }.font(.system(size: 16)).buttonStyle(.plain).padding(.horizontal, 18).padding(.vertical, 16)
+        }.font(.system(size: 15)).buttonStyle(.plain).padding(.horizontal, 18).padding(.vertical, 16)
     }
 
     private var suggestions: some View {
@@ -155,7 +157,7 @@ struct AssistChatView: View {
     private var transcript: some View {
         ScrollViewReader { scroll in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 20) {
+                LazyVStack(alignment: .leading, spacing: 16) {
                     ForEach(chat.turns) { turn in ChatReply(turn: turn) }
                     if let turn = chat.pending { ChatReply(turn: turn, streaming: true) }
                 }.padding(.horizontal, 20).padding(.vertical, 16).measureChatHeight()
@@ -168,17 +170,17 @@ struct AssistChatView: View {
 
     private var footer: some View {
         HStack(spacing: 12) {
+            ViewThatFits(in: .horizontal) {
+                Text(command ? "⌘↩ Send    ↩ New line" : "↩ Send    ⇧↩ New line").fixedSize()
+                Color.clear.frame(width: 0, height: 0)
+            }
+            Spacer(minLength: 0)
             AssistModelPicker(selection: chat.model ?? library.config.defaultModel, inherits: false, compact: true) { ref in
                 chat.model = ref
                 chat.error = ""
                 chat.focus = UUID()
             }.disabled(chat.pending != nil).frame(minWidth: 120).layoutPriority(1)
                 .help("Changing models sends this conversation to the selected provider on your next message.")
-            Spacer(minLength: 0)
-            ViewThatFits(in: .horizontal) {
-                Text(command ? "⌘↩ Send    ↩ New line" : "↩ Send    ⇧↩ New line").fixedSize()
-                Color.clear.frame(width: 0, height: 0)
-            }
             Button { preset = nil; chat.reset() } label: { Label("New", systemImage: "square.and.pencil") }
                 .fixedSize().keyboardShortcut("n").help("New Chat (⌘N)")
             Button {
@@ -189,7 +191,7 @@ struct AssistChatView: View {
             } label: { Image(systemName: "gearshape").frame(width: 24, height: 26) }.help("Chat settings")
             Button { chat.hide() } label: { Image(systemName: "xmark").frame(width: 24, height: 26) }.help("Close (Esc)")
         }.buttonStyle(.plain).font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
-            .padding(.horizontal, 18).frame(minHeight: 46)
+            .padding(.leading, 18).padding(.trailing, 27).frame(minHeight: 46)
             .overlay(alignment: .top) { Divider() }
     }
 
@@ -280,7 +282,7 @@ private struct ChatInput: NSViewRepresentable {
         view.delegate = context.coordinator
         view.isRichText = false
         view.drawsBackground = false
-        view.font = .systemFont(ofSize: 16)
+        view.font = .systemFont(ofSize: 15)
         view.isAutomaticSpellingCorrectionEnabled = false
         view.isAutomaticTextReplacementEnabled = false
         view.isAutomaticQuoteSubstitutionEnabled = false

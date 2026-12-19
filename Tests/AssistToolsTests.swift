@@ -13,6 +13,17 @@ enum AssistToolsTests {
         suite.expect(AssistPanelSize.restored(CGSize(width: 1, height: 1), within: screen) == AssistPanelSize.minimum,
                      "Maintain usable panel controls")
         chatTests(suite)
+        let area = CGRect(x: -1200, y: 30, width: 1200, height: 800)
+        let anchor = CGPoint(x: -1150, y: 745)
+        let moved = AssistPanelSize.placed(topLeft: anchor, size: size, within: area)
+        suite.expect(moved.minX == anchor.x && moved.maxY == anchor.y && moved.size == size,
+                     "Restore the chosen top edge and size on a secondary display")
+        let clamped = AssistPanelSize.placed(topLeft: anchor, size: size, within: CGRect(origin: .zero, size: screen))
+        suite.expect(clamped.minX == 0 && clamped.maxY == anchor.y, "Recover a panel after disconnecting a monitor")
+        let expanded = AssistPanelSize.placed(topLeft: CGPoint(x: -40, y: 100), size: size, within: area)
+        suite.expect(expanded.maxX == area.maxX && expanded.minY == area.minY, "Expansion stays on screen")
+        suite.expect(AssistPanelSize.placed(topLeft: .zero, size: CGSize(width: 2048, height: 1200), within: area) == area,
+                     "Clamp both dimensions when moving to a smaller screen")
         bindingTests(suite)
         commandTests(suite)
         var config = AssistConfiguration()

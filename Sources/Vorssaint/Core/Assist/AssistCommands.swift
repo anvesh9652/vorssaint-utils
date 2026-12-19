@@ -7,6 +7,14 @@ enum AssistPanelSize {
     static let minimum = CGSize(width: 400, height: 300)
     static let standard = CGSize(width: 488, height: 360)
 
+    static func placed(topLeft: CGPoint, size: CGSize, within area: CGRect) -> CGRect {
+        let width = min(size.width, area.width)
+        let height = min(size.height, area.height)
+        return CGRect(x: max(area.minX, min(topLeft.x, area.maxX - width)),
+                      y: max(area.minY, min(topLeft.y - height, area.maxY - height)),
+                      width: width, height: height)
+    }
+
     static func restored(_ saved: CGSize, within screen: CGSize) -> CGSize {
         func fit(_ value: CGFloat, _ fallback: CGFloat, _ lower: CGFloat, _ upper: CGFloat) -> CGFloat {
             min(upper, max(lower, value.isFinite && value > 0 ? value : fallback))

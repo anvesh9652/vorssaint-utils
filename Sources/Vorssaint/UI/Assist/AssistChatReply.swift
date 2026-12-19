@@ -35,8 +35,13 @@ struct ChatReply: View {
     @AppStorage("assist.chat.reasoning") private var reasoning = true
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(verbatim: turn.prompt).font(.system(size: 15, weight: .medium)).foregroundStyle(.secondary).textSelection(.enabled)
+        VStack(alignment: .leading, spacing: 7) {
+            Text(verbatim: turn.prompt)
+                .foregroundStyle(.secondary).textSelection(.enabled).lineSpacing(3)
+                .padding(.leading, 10)
+                .overlay(alignment: .leading) {
+                    Capsule().fill(Color.accentColor.opacity(0.65)).frame(width: 3)
+                }
             if !turn.output.tools.isEmpty {
                 Label(turn.output.tools.joined(separator: " · "), systemImage: "wrench.and.screwdriver")
                     .font(.system(size: 13)).foregroundStyle(.secondary)
@@ -56,18 +61,29 @@ struct ChatReply: View {
                     Text("No web citations returned. Search could not be verified.").font(.system(size: 13)).foregroundStyle(.orange)
                 }
                 HStack {
-                    Text(turn.model).lineLimit(1)
+                    Spacer(minLength: 0)
+                    Text(turn.model).lineLimit(1).truncationMode(.middle).help(turn.model)
                     if stats && !streaming { Text(turn.output.rate).monospacedDigit() }
-                    Spacer()
                     ChatCopy(value: turn.output.answer, title: "Copy full response")
                 }.font(.system(size: 13)).foregroundStyle(.secondary)
             }
-        }.font(.system(size: 16)).frame(maxWidth: .infinity, alignment: .leading)
+        }.font(.system(size: 15)).frame(maxWidth: .infinity, alignment: .leading)
     }
+
+    private static let links = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
 
     private func inline(_ value: String) -> Text {
         let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-        return Text((try? AttributedString(markdown: value, options: options)) ?? AttributedString(value))
+        var text = (try? AttributedString(markdown: value, options: options)) ?? AttributedString(value)
+        let plain = String(text.characters)
+        if plain.contains("://"), let links = Self.links {
+            for match in links.matches(in: plain, range: NSRange(plain.startIndex..., in: plain)) {
+                guard let url = match.url, ["http", "https"].contains(url.scheme),
+                      let range = Range(match.range, in: text), text[range].link == nil else { continue }
+                text[range].link = url
+            }
+        }
+        return Text(text)
     }
 
     @ViewBuilder private func render(_ block: ChatBlock) -> some View {
@@ -75,7 +91,7 @@ struct ChatReply: View {
         case .line(let value):
             let heading = value.prefix(while: { $0 == "#" })
             if !heading.isEmpty && value.dropFirst(heading.count).first == " " {
-                inline(String(value.dropFirst(heading.count + 1))).font(.system(size: heading.count == 1 ? 20 : 18, weight: .semibold))
+                inline(String(value.dropFirst(heading.count + 1))).font(.system(size: heading.count == 1 ? 17 : 16, weight: .semibold))
                     .textSelection(.enabled)
             } else if value.hasPrefix("- ") || value.hasPrefix("* ") {
                 HStack(alignment: .firstTextBaseline) { Text("•"); inline(String(value.dropFirst(2))).textSelection(.enabled) }

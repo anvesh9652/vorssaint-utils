@@ -3,11 +3,7 @@
 
 import SwiftUI
 
-private final class ChatWindow: NSPanel, NSWindowDelegate {
-    var manuallySized = false
-    func windowWillStartLiveResize(_ notification: Notification) { manuallySized = true }
-
-    override var canBecomeKey: Bool { true }
+private final class ChatWindow: AssistFloatingPanel {
     override func cancelOperation(_ sender: Any?) { AssistChat.shared.hide() }
     override func performClose(_ sender: Any?) { AssistChat.shared.hide() }
 }
@@ -106,14 +102,13 @@ final class AssistChat: ObservableObject {
     }
 
     func show() {
-        guard AppFeature.assist.isAvailable, let frame = (NSScreen.withMouse ?? NSScreen.main)?.visibleFrame else { return }
+        guard AppFeature.assist.isAvailable, let screen = NSScreen.withMouse ?? NSScreen.main else { return }
         let minutes = UserDefaults.standard.object(forKey: "assist.chat.minutes") as? Int ?? 30
         if ChatPolicy.expired(last: last, now: Date(), minutes: minutes) { reset() }
         origin = NSWorkspace.shared.frontmostApplication
         AssistLibrary.shared.discover()
         let window = ChatWindow(contentRect: .zero, styleMask: [.nonactivatingPanel, .borderless, .resizable],
                                 backing: .buffered, defer: false)
-        window.delegate = window
         window.title = "Assist Chat"
         window.isReleasedWhenClosed = false
         window.isMovableByWindowBackground = true
@@ -128,30 +123,14 @@ final class AssistChat: ObservableObject {
         window.contentView = host
         panel?.orderOut(nil)
         panel = window
-        let width = min(frame.width, 680)
-        let height = min(frame.height, turns.isEmpty ? 106 : 260)
-        window.contentMinSize = NSSize(width: min(width, 490), height: 106)
-        window.setFrame(NSRect(x: frame.midX - width / 2, y: frame.midY + min(240, frame.height * 0.32) - height,
-                               width: width, height: height), display: false)
-        window.setFrame(window.constrainFrameRect(window.frame, to: window.screen), display: false)
+        window.restore("assist.chat", on: screen, size: CGSize(width: 680, height: turns.isEmpty ? 106 : 260),
+                       minimum: CGSize(width: 490, height: 106), automatic: true)
         window.makeKeyAndOrderFront(nil)
         focus = UUID()
     }
 
-    /// Keep the composer stationary while replies grow, until the user takes over sizing.
-    func fitContent(_ height: CGFloat) {
-        guard let panel, !panel.inLiveResize, let screen = panel.screen else { return }
-        var rect = panel.frame
-        let minimum = min(max(106, ceil(height) + 2), 230)
-        if panel.contentMinSize.height != minimum { panel.contentMinSize.height = minimum }
-        guard !panel.manuallySized else { return }
-        let visible = screen.visibleFrame
-        let target = min(max(106, ceil(height) + 2), 560, visible.height)
-        guard abs(rect.height - target) >= 1 else { return }
-        rect.origin.y = max(visible.minY, rect.maxY - target)
-        rect.size.height = target
-        panel.setFrame(rect, display: true)
-    }
+    func fitContent(_ height: CGFloat) { panel?.fitContent(height) }
+    func resumeFitting() { panel?.resumeFitting() }
 
     func hide() {
         insertion?.cancel()
@@ -167,7 +146,6 @@ final class AssistChat: ObservableObject {
         pending = nil
         draft = ""
         last = nil
-        panel?.manuallySized = false
         web = false
         error = ""
         focus = UUID()
