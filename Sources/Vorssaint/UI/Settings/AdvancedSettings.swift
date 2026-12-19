@@ -31,6 +31,10 @@ struct AdvancedSettings: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+                Text("Includes Assist tools, prompts, provider addresses and chat presets. API keys, conversations and saved answers stay on this Mac.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
                 FlowLayoutLite(spacing: 10) {
                     Button {
                         importFailed = false
@@ -155,8 +159,11 @@ struct AdvancedSettings: View {
                 }
             }
         } message: {
-            let body = SettingsBackupSupport.omitsDynamicIslandSettings(pendingImport ?? [:])
+            let confirmation = SettingsBackupSupport.omitsDynamicIslandSettings(pendingImport ?? [:])
                 ? backup.importMissingIslandBody : backup.importConfirmBody
+            let body = pendingImport?[AssistBackup.key] as? Bool == false
+                ? confirmation + "\n\nThe Assist section is unsupported or damaged. Local Assist settings will be kept."
+                : confirmation
             if FileManager.default.fileExists(atPath: SettingsBackup.configFileURL.path) {
                 Text(body + "\n\n" + backup.importConfigFileNotice)
             } else {

@@ -25,14 +25,17 @@ enum SettingsBackup {
 
     /// Writes the backup file; false when it could not be saved.
     static func write(to url: URL, from defaults: UserDefaults = .standard,
-                      requiresOwnerRead: Bool = false) -> Bool {
+                      requiresOwnerRead: Bool = false, assistURL: URL? = nil) -> Bool {
         // object(forKey:) sees through to registered defaults, so the file is
         // a complete snapshot: importing it reproduces this exact setup even
         // where the user never touched a control.
-        let payload = SettingsBackupSupport.payload(appVersion: AppInfo.version) {
+        var payload = SettingsBackupSupport.payload(appVersion: AppInfo.version) {
             defaults.object(forKey: $0)
         }
         do {
+            if let path = AssistBackup.path(defaults, assistURL) {
+                payload[AssistBackup.key] = try AssistBackup.snapshot(defaults, at: path)
+            }
             let data = try PropertyListSerialization.data(fromPropertyList: payload,
                                                           format: .xml,
                                                           options: 0)
@@ -122,7 +125,8 @@ enum SettingsBackup {
                                                                         options: [],
                                                                         format: nil) as? [String: Any]
         else { return nil }
-        return SettingsBackupSupport.sanitizedSettings(from: payload)
+        guard let host = SettingsBackupSupport.sanitizedSettings(from: payload) else { return nil }
+        return AssistBackup.importing(payload, into: host)
     }
 
     /// Applies the file's values and relaunches.
@@ -137,7 +141,8 @@ enum SettingsBackup {
     /// A backup replaces exportable preferences. A declarative file only
     /// changes the keys it supplies.
     static func apply(settings: [String: Any], replacingMissing: Bool = true,
-                      in defaults: Foundation.UserDefaults = UserDefaults.standard) {
+                      in defaults: Foundation.UserDefaults = UserDefaults.standard, assistURL: URL? = nil) {
+        let settings = AssistBackup.restore(settings, in: defaults, url: assistURL)
         let localRecorderPresets = defaults.data(forKey: DefaultsKey.recorderEditorPresets)
         let localWatermark = defaults.string(forKey: DefaultsKey.screenshotWatermarkStyle)
         let localWatermarkPresets = defaults.string(forKey: DefaultsKey.screenshotWatermarkPresets)
@@ -159,7 +164,8 @@ enum SettingsBackup {
         // backup. Convert the incoming map before replacing the local one.
         let mixerKeys: Set<String> = [DefaultsKey.appVolumes, DefaultsKey.appVolumesArePositions]
         if replacingMissing {
-            for key in SettingsBackupSupport.keysToClear(whenImporting: settings).subtracting(mixerKeys) {
+            for key in SettingsBackupSupport.keysToClear(whenImporting: settings).subtracting(mixerKeys)
+                .subtracting(AssistBackup.legacyKeys) {
                 defaults.removeObject(forKey: key)
             }
         }

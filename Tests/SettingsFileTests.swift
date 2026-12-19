@@ -36,6 +36,7 @@ enum SettingsFileTests {
         let snippets = Data(#"[{"id":"00000000-0000-0000-0000-000000000001","name":"Greeting","trigger":";hi","replacement":"Hello","expansion":"immediate","enabled":true}]"#.utf8)
         do {
             let registration = defaults.volatileDomain(forName: UserDefaults.registrationDomain) as NSDictionary
+            try exerciseAssist(in: root, suite: suite)
             try exerciseMixerLevels(in: root, suite: suite)
             suite.expect(registration == defaults.volatileDomain(forName: UserDefaults.registrationDomain) as NSDictionary,
                          "mixer launches leave the shared registration domain unchanged")
@@ -213,6 +214,82 @@ enum SettingsFileTests {
             suite.expect(danglingTarget == target.path && !manager.fileExists(atPath: target.path),
                          "an external deletion remains a deletion")
         } catch { suite.expect(false, "settings file fixture failed: \(error)") }
+    }
+
+    private static func exerciseAssist(in root: URL, suite: TestSuite) throws {
+        let domain = "vorss.tests.assist-export.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: domain)!
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let file = root.appendingPathComponent("combined.plist")
+        let tools = root.appendingPathComponent("tools.json")
+        var config = AssistConfiguration()
+        let provider = AssistProvider(name: "Example", baseURL: "https://example.org/v1", credentialID: UUID())
+        config.providers = [provider]
+        config.defaultModel = AssistModelRef(providerID: provider.id, model: "test")
+        config.actions.append(AssistAction(name: "Custom"))
+        try AssistDisk.save(config, to: tools)
+        let presets = try JSONEncoder().encode([ChatPreset(name: "quick", template: "Explain {selection}")])
+        defaults.set(presets, forKey: "assist.chat.presets")
+        defaults.set(15, forKey: "assist.chat.minutes")
+        defaults.set(true, forKey: "assist.chat.tools")
+        defaults.set("physical:54*2", forKey: "assist.chat.shortcut")
+        defaults.set(true, forKey: "assist.keepRecentAnswers")
+        defaults.set(true, forKey: DefaultsKey.assistShortcutEnabled)
+        defaults.set("light", forKey: DefaultsKey.appearance)
+        suite.expect(Backup.write(to: file, from: defaults, assistURL: tools), "combined backup writes")
+        let data = try Data(contentsOf: file)
+        guard var payload = try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+              var block = payload[AssistBackup.key] as? [String: Any],
+              var prefs = block["preferences"] as? [String: Any],
+              let json = block["configuration"] as? Data,
+              let imported = Backup.readSettings(at: file) else { throw AssistFailure("Missing Assist snapshot") }
+        let portable = try JSONDecoder().decode(AssistConfiguration.self, from: json)
+        suite.expect(portable.providers.first?.credentialID == nil && prefs["assist.keepRecentAnswers"] == nil,
+                     "credential references and local history policy do not travel")
+        let stock = SettingsBackupSupport.sanitizedSettings(from: payload)
+        suite.expect(stock?[AssistBackup.key] == nil && stock?[DefaultsKey.appearance] as? String == "light",
+                     "host reader ignores extension")
+        var changed = config
+        changed.actions.removeLast()
+        try AssistDisk.save(changed, to: tools)
+        defaults.removePersistentDomain(forName: domain)
+        Backup.apply(settings: imported, in: defaults, assistURL: tools)
+        let restored = try AssistDisk.load(tools)
+        suite.expect(restored == config && defaults.data(forKey: "assist.chat.presets") == presets
+                     && defaults.integer(forKey: "assist.chat.minutes") == 15
+                     && defaults.bool(forKey: "assist.chat.tools") && defaults.object(forKey: AssistBackup.key) == nil,
+                     "tools, models, local credential association and chat preferences round trip")
+        Backup.apply(settings: [DefaultsKey.appearance: "dark"], in: defaults, assistURL: tools)
+        suite.expect(defaults.bool(forKey: DefaultsKey.assistShortcutEnabled)
+                     && defaults.data(forKey: "assist.chat.presets") == presets, "stock backup preserves Assist")
+        func reimport() throws {
+            payload[AssistBackup.key] = block
+            try PropertyListSerialization.data(fromPropertyList: payload, format: .xml, options: 0).write(to: file)
+            guard let values = Backup.readSettings(at: file) else { throw AssistFailure("Missing host settings") }
+            Backup.apply(settings: values, in: defaults, assistURL: tools)
+        }
+        defaults.set(false, forKey: DefaultsKey.assistShortcutEnabled)
+        defaults.set(60, forKey: "assist.chat.minutes")
+        block["version"] = 2
+        try reimport()
+        suite.expect(!defaults.bool(forKey: DefaultsKey.assistShortcutEnabled)
+                     && defaults.integer(forKey: "assist.chat.minutes") == 60
+                     && defaults.string(forKey: DefaultsKey.appearance) == "light", "future section skips only Assist")
+        block["version"] = 1
+        block["configuration"] = Data()
+        try reimport()
+        suite.expect(defaults.integer(forKey: "assist.chat.minutes") == 60, "damaged section leaves Assist intact")
+        prefs["untrusted.setting"] = true
+        block["preferences"] = prefs
+        config.providers[0].baseURL = "https://other.example/v1"
+        block["configuration"] = try JSONEncoder().encode(config)
+        try reimport()
+        let moved = try AssistDisk.load(tools)
+        suite.expect(moved.providers.first?.keyID != provider.keyID && moved.providers.first?.keyID != provider.id
+                     && defaults.object(forKey: "untrusted.setting") == nil, "foreign endpoint cannot claim a local key")
+        try reimport()
+        let repeated = try AssistDisk.load(tools)
+        suite.expect(repeated == moved, "reapplying the same backup preserves the local identity")
     }
 
     private static func exerciseMixerLevels(in root: URL, suite: TestSuite) throws {
