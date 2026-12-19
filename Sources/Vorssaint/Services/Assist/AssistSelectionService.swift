@@ -22,6 +22,7 @@ struct AssistCapture {
 final class AssistSelectionService {
     private static let accessibilityQueue = DispatchQueue(label: "Vorssaint.Assist.Text", qos: .userInitiated)
 
+    private typealias ClipboardWork<Value> = AssistSelectionWork<(Value, AssistSelectionPasteboard.Restoration?)>
     typealias RestoreHandler = @MainActor (AssistSelectionPasteboard.Restoration) -> Void
 
     func capture(app: NSRunningApplication, selectionOnly: Bool = false,
@@ -112,7 +113,7 @@ final class AssistSelectionService {
     }
 
     nonisolated private static func pasteResult(
-        _ text: String, capture: AssistCapture, work: AssistSelectionWork<Void>, clipboard: AssistSelectionPasteboard
+        _ text: String, capture: AssistCapture, work: ClipboardWork<Void>, clipboard: AssistSelectionPasteboard
     ) throws {
         let focus = capture.focus
         let ax = AssistSelectionAccessibility(app: capture.app, time: 1.85, check: work.check)
@@ -244,9 +245,9 @@ final class AssistSelectionService {
 
     private static func performOnClipboard<Value>(
         timeout: TimeInterval, requiresRestore: Bool, onRestore: RestoreHandler? = nil,
-        _ body: @escaping (AssistSelectionWork<Value>, AssistSelectionPasteboard) throws -> Value
+        _ body: @escaping (ClipboardWork<Value>, AssistSelectionPasteboard) throws -> Value
     ) async throws -> Value {
-        let (value, restoration) = try await perform(timeout: timeout, clipboard: true) { work in
+        let (value, restoration): (Value, AssistSelectionPasteboard.Restoration?) = try await perform(timeout: timeout, clipboard: true) { work in
             let clipboard = AssistSelectionPasteboard(board: .general)
             let result = Result { try body(work, clipboard) }
             let restored = clipboard.restore()
