@@ -140,6 +140,7 @@ enum ReleaseChangeAliases {
             "recorder", "recording editor", "gif export", "gif exports"]
         case .wallpaper: return [.exact("Wallpaper"), "wallpaper gallery", "wallpapers"]
         case .killProcess: return ["kill process", "force kill", "process tree"]
+        case .assist: return ["assist"]
         case .portManager: return ["port manager"]
         case .notch: return ["dynamic island", "island", "islands", "notch", "volume keys", "volume key",
             "mute key", "volume feedback", "volume indicator", "volume notice", "new track indicator",

@@ -618,6 +618,8 @@ enum SettingsDirectory {
                                         (.scratchpad, [FeatureStrings.scratchpad(language).pageTitle]),
                                         (.cleaningMode, [s.cleaningMenuItem, s.cleaningKeepScreenVisibleToggle]),
                                        ]),
+                SettingsDirectoryItem(page: .assist, title: "Assist", icon: AppFeature.assist.symbolName,
+                                      keywords: [AssistStrings(language).tool, AssistStrings(language).indent]),
                 SettingsDirectoryItem(page: .screenshot,
                                        title: FeatureStrings.screenshot(language).screenCaptureTitle,
                                        icon: "camera.viewfinder",

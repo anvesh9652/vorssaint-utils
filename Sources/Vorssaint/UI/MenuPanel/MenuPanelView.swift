@@ -557,7 +557,7 @@ private enum UtilityPanelItem: String, PanelOrderItem, Identifiable {
     // are migrated once without disturbing the rest of the user's layout.
     case screenshot, quickLauncher, appUpdates, cleaner, homebrew, media, clipboard, windowLayout,
          uninstaller, cleanURL, cleaning, screenOCR, colorPicker, cameraPreview, scratchpad,
-         commandBar, screenRecorder, portManager
+         commandBar, screenRecorder, portManager, assist
 
     var id: String { rawValue }
 
@@ -582,6 +582,7 @@ private enum UtilityPanelItem: String, PanelOrderItem, Identifiable {
         case .cameraPreview: return .cameraPreview
         case .scratchpad: return .scratchpad
         case .commandBar: return .commandBar
+        case .assist: return .assist
         case .portManager: return .portManager
         }
     }
@@ -601,6 +602,7 @@ struct UtilitiesSection: View {
     @State private var showClipboardPanel = false
     @State private var showRecentCapturesPanel = false
     @State private var showWindowLayoutPanel = false
+    @State private var hostingAssist = false
     @State private var showPortManagerPanel = false
     @AppStorage(DefaultsKey.panelUtilityCleaning) private var showCleaning = true
     @AppStorage(DefaultsKey.panelUtilityURLCleaner) private var showCleanURL = true
@@ -619,6 +621,7 @@ struct UtilitiesSection: View {
     @AppStorage(DefaultsKey.panelUtilityScratchpad) private var showScratchpad = true
     @AppStorage(DefaultsKey.panelUtilityCommandBar) private var showCommandBar = true
     @AppStorage(DefaultsKey.panelUtilityScreenRecorder) private var showScreenRecorder = true
+    @AppStorage(DefaultsKey.panelUtilityAssist) private var showAssist = true
     @AppStorage(DefaultsKey.panelUtilityPortManager) private var showPortManager = true
     @ObservedObject private var recorder = ScreenRecorderService.shared
     @AppStorage(DefaultsKey.clipboardHistoryEnabled) private var clipboardEnabled = false
@@ -673,6 +676,8 @@ struct UtilitiesSection: View {
                     PanelInteractionState.shared.viewKeepsPopoverOpen = false
                     showAppUpdatesPanel = false
                 }
+            } else if hostingAssist && AppFeature.assist.isAvailable {
+                AssistPanel { hostingAssist = false }
             } else if showPortManagerPanel {
                 PanelPortManagerView {
                     PanelInteractionState.shared.viewKeepsPopoverOpen = false
@@ -689,6 +694,9 @@ struct UtilitiesSection: View {
                     }
                 }
             }
+        }
+        .onChange(of: AppFeature.assist.isAvailable) { _, available in
+            if !available { hostingAssist = false }
         }
         .onChange(of: hostedUtilityKeepsPopoverOpen) { _, keepsOpen in
             PanelInteractionState.shared.viewKeepsPopoverOpen = keepsOpen
@@ -718,6 +726,7 @@ struct UtilitiesSection: View {
         if showRecentCapturesPanel { return .screenshot }
         if showWindowLayoutPanel { return .windowLayout }
         if showAppUpdatesPanel { return .appUpdates }
+        if hostingAssist { return .assist }
         if showPortManagerPanel { return .portManager }
         return nil
     }
@@ -728,7 +737,7 @@ struct UtilitiesSection: View {
     private var isHostingUtility: Bool {
         showUninstaller || showCleanerPanel || showURLCleaner || showHomebrewPanel
             || showMediaPanel || showClipboardPanel || showRecentCapturesPanel
-            || showWindowLayoutPanel || showAppUpdatesPanel || showPortManagerPanel
+            || showWindowLayoutPanel || showAppUpdatesPanel || showPortManagerPanel || hostingAssist
     }
 
     /// Homebrew browsing behaves like an ordinary popover. Other hosted tools
@@ -783,6 +792,7 @@ struct UtilitiesSection: View {
         case .quickLauncher: return showQuickLauncher
         case .screenshot: return showScreenshot
         case .screenRecorder: return showScreenRecorder
+        case .assist: return showAssist
         case .portManager: return showPortManager
         }
     }
@@ -1020,6 +1030,11 @@ struct UtilitiesSection: View {
                                         CommandBarService.shared.show()
                                     }
                                 })
+        case .assist:
+            UtilityActionButton(title: "Assist", caption: AssistStrings(l10n.language).tool,
+                                systemImage: AppFeature.assist.symbolName, isEditing: editing,
+                                showsDragHandle: true, visibility: $showAssist,
+                                action: { hostingAssist = true })
         case .portManager:
             UtilityActionButton(title: FeatureStrings.portManager(l10n.language).title,
                                 caption: FeatureStrings.portManager(l10n.language).listeningCaption,
@@ -1104,6 +1119,7 @@ struct UtilitiesSection: View {
         showScratchpad = true
         showQuickLauncher = true
         showCommandBar = true
+        showAssist = true
         showPortManager = true
     }
 
