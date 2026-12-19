@@ -4,6 +4,13 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
+/// The menu and floating panel must not overwrite each other's saved answers.
+@MainActor
+private final class AssistNotebook: ObservableObject {
+    static let shared = AssistNotebook()
+    @Published var entries: [AssistMemory] = []
+}
+
 /// Context is attached explicitly and never written back to the source.
 struct AssistAsk: View {
     let source: String
@@ -17,8 +24,16 @@ struct AssistAsk: View {
     @State private var importing = false
     @State private var reference = false
     @State private var saved = false
+    @State private var learning = false
+    @State private var phrase = ""
+    @State private var lastTerm: String?
+    @State private var scope = Scope.all
+    private enum Scope: String, CaseIterable {
+        case all = "All", favorites = "Favorites", words = "Vocabulary"
+    }
     @State private var search = ""
-    @State private var entries: [AssistMemory] = []
+    @ObservedObject private var notebook = AssistNotebook.shared
+    private var entries: [AssistMemory] { notebook.entries }
     @AppStorage("assist.keepRecentAnswers") private var recent = false
 
     var body: some View {
@@ -27,12 +42,21 @@ struct AssistAsk: View {
                 if saved {
                     TextField("Search saved answers", text: $search)
                 } else {
-                    Menu {
-                        if !source.isEmpty {
-                            Button("Attach current text") { attach(AssistDocument(name: "Current text", text: source)) }
-                        }
-                        Button("Choose text or PDF…") { importing = true }
-                    } label: { Label("Attach", systemImage: "paperclip") }.fixedSize().disabled(operation != nil)
+                    if history.isEmpty && document == nil {
+                        Button(learning ? "Ask" : "Vocabulary") {
+                            learning.toggle()
+                            if learning && phrase.isEmpty && source.count <= 300 { phrase = source }
+                            error = ""
+                        }.disabled(operation != nil)
+                    }
+                    if !learning {
+                        Menu {
+                            if !source.isEmpty {
+                                Button("Attach current text") { attach(AssistDocument(name: "Current text", text: source)) }
+                            }
+                            Button("Choose text or PDF…") { importing = true }
+                        } label: { Label("Attach", systemImage: "paperclip") }.fixedSize().disabled(operation != nil)
+                    }
                     if let document {
                         Button(document.name) { reference.toggle() }.lineLimit(1).buttonStyle(.link)
                         Button { attach(nil) } label: { Image(systemName: "xmark.circle.fill") }
@@ -45,58 +69,72 @@ struct AssistAsk: View {
             }
             if saved { savedList }
             else {
-                ScrollViewReader { scroll in
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 10) {
-                            if reference, let document {
-                                Text("\(document.text.utf16.count) characters · Read only").font(.caption).foregroundStyle(.secondary)
-                                Text(verbatim: document.text).textSelection(.enabled)
-                            } else if history.isEmpty && operation == nil {
-                                Text(document == nil ? "Ask a question or drop a text file or PDF." : "Ask about the attached text.")
-                                    .font(.headline)
-                                Text("Only attached content and this conversation go to the model when you send.")
-                                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                            } else {
-                                ForEach(history) { turn in
-                                    Text(turn.role == "user" ? "You" : "Assist").font(.caption.bold()).foregroundStyle(.secondary)
-                                    Text(verbatim: turn.content).textSelection(.enabled)
+                if learning && operation == nil {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Label("Explain English", systemImage: "book").font(.headline)
+                        Text("Saved phrases open locally. New phrases go to the model below.").font(.callout).foregroundStyle(.secondary)
+                        HStack {
+                            TextField("Word, phrase or sentence", text: $phrase).onSubmit { explain() }
+                            Button("Explain") { explain() }.disabled(AssistMemory.phrase(phrase).isEmpty)
+                        }
+                    }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                } else {
+                    ScrollViewReader { scroll in
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: 10) {
+                                if reference, let document {
+                                    Text("\(document.text.utf16.count) characters · Read only").font(.caption).foregroundStyle(.secondary)
+                                    Text(verbatim: document.text).textSelection(.enabled)
+                                } else if history.isEmpty && operation == nil {
+                                    Text(document == nil ? "Ask a question or drop a text file or PDF." : "Ask about the attached text.")
+                                        .font(.headline)
+                                    Text("Only attached content and this conversation go to the model when you send.")
+                                        .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                                } else {
+                                    ForEach(history) { turn in
+                                        Text(turn.role == "user" ? "You" : "Assist").font(.caption.bold()).foregroundStyle(.secondary)
+                                        Text(verbatim: turn.content).textSelection(.enabled)
+                                    }
+                                    if !partial.isEmpty { Text(verbatim: partial).textSelection(.enabled) }
                                 }
-                                if !partial.isEmpty { Text(verbatim: partial).textSelection(.enabled) }
-                            }
-                            Color.clear.frame(height: 1).id("end")
-                        }.frame(maxWidth: .infinity, alignment: .leading).padding(10)
-                    }.background(Color.secondary.opacity(0.07), in: RoundedRectangle(cornerRadius: 10))
-                        .onChange(of: partial) { _, _ in if !reference { scroll.scrollTo("end") } }
-                        .onChange(of: history.count) { _, _ in scroll.scrollTo("end") }
-                }
-                if document != nil && operation == nil {
+                                Color.clear.frame(height: 1).id("end")
+                            }.frame(maxWidth: .infinity, alignment: .leading).padding(10)
+                        }.background(Color.secondary.opacity(0.07), in: RoundedRectangle(cornerRadius: 10))
+                            .onChange(of: partial) { _, _ in if !reference { scroll.scrollTo("end") } }
+                            .onChange(of: history.count) { _, _ in scroll.scrollTo("end") }
+                    }
+                    if document != nil && operation == nil {
+                        HStack {
+                            Button("Summarize") { send("Summarize the key points.") }
+                            Button("Next steps") { send("Extract explicit action items, owners and deadlines.") }
+                            Button("Explain") { send("Explain this in simple language with an example.") }
+                        }.controlSize(.small)
+                    }
                     HStack {
-                        Button("Summarize") { send("Summarize the key points.") }
-                        Button("Next steps") { send("Extract explicit action items, owners and deadlines.") }
-                        Button("Explain") { send("Explain this in simple language with an example.") }
-                    }.controlSize(.small)
-                }
-                HStack {
-                    TextField("Ask or follow up…", text: $question).onSubmit { send(question) }.disabled(operation != nil)
-                    if operation != nil {
-                        ProgressView().controlSize(.small)
-                        Button("Stop") { stop() }
-                    } else {
-                        Button { send(question) } label: { Image(systemName: "arrow.up.circle.fill") }
-                            .accessibilityLabel("Send question").disabled(question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        TextField("Ask or follow up…", text: $question).onSubmit { send(question) }.disabled(operation != nil)
+                        if operation != nil {
+                            ProgressView().controlSize(.small)
+                            Button("Stop") { stop() }
+                        } else {
+                            Button { send(question) } label: { Image(systemName: "arrow.up.circle.fill") }
+                                .accessibilityLabel("Send question").disabled(question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        }
                     }
                 }
                 HStack {
                     Text(library.config.label(library.config.defaultModel)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                     Spacer()
                     if history.count >= 2, operation == nil {
-                        Button("Save answer") { remember(favorite: true) }.buttonStyle(.link)
+                        Button(lastTerm == nil ? "Save answer" : "Save phrase") { remember(favorite: true) }
+                            .disabled(entries.contains {
+                                $0.favorite && $0.answer == history.last?.content && $0.question == history.dropLast().last?.content
+                            }).buttonStyle(.link)
                     }
                 }
             }
             if !error.isEmpty { Text(error).font(.caption).foregroundStyle(.orange).lineLimit(2).help(error) }
         }
-        .onAppear { do { entries = try AssistMemory.load() } catch let failure { error = failure.localizedDescription } }
+        .onAppear { do { notebook.entries = try AssistMemory.load() } catch let failure { error = failure.localizedDescription } }
         .onDisappear { stop() }
         .onChange(of: library.config.defaultModel) { _, _ in attach(nil) }
         .dropDestination(for: URL.self) { urls, _ in
@@ -112,19 +150,31 @@ struct AssistAsk: View {
         }
     }
 
+    private var filtered: [AssistMemory] {
+        entries.filter { entry in
+            if scope == .favorites && !entry.favorite { return false }
+            if scope == .words && entry.term == nil { return false }
+            return search.isEmpty || (entry.question + " " + entry.answer).localizedCaseInsensitiveContains(search)
+        }
+    }
+
     private var savedList: some View {
         VStack {
+            Picker("Show", selection: $scope) {
+                ForEach(Scope.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }.pickerStyle(.segmented).labelsHidden()
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 10) {
-                    if entries.isEmpty { Text("No saved answers").foregroundStyle(.secondary) }
-                    ForEach(entries.filter { search.isEmpty || ($0.question + " " + $0.answer).localizedCaseInsensitiveContains(search) }) { entry in
+                    if filtered.isEmpty { Text("No matching answers").foregroundStyle(.secondary) }
+                    ForEach(filtered) { entry in
                         HStack {
                             Button { update(entries.map { $0.id == entry.id ? $0.toggled : $0 }) } label: {
                                 Image(systemName: entry.favorite ? "star.fill" : "star")
                             }.accessibilityLabel("Toggle favorite")
-                            Text(entry.question).lineLimit(2).fontWeight(.medium)
+                            Text(verbatim: entry.term ?? entry.question).lineLimit(2).fontWeight(.medium)
                             Spacer()
-                            Button("Reuse") { question = entry.answer; saved = false }
+                            Button("Continue") { resume(entry) }.help("Start from this exchange without attachments")
+                            Button("Reuse") { question = entry.answer; learning = false; saved = false }
                             Button { update(entries.filter { $0.id != entry.id }) } label: {
                                 Image(systemName: "trash")
                             }.accessibilityLabel("Delete saved answer")
@@ -147,13 +197,13 @@ struct AssistAsk: View {
     private func remember(favorite: Bool) {
         guard history.count >= 2 else { return }
         let item = AssistMemory(question: history[history.count - 2].content, answer: history[history.count - 1].content,
-                                favorite: favorite)
+                                favorite: favorite, term: lastTerm)
         if !favorite && entries.contains(where: { $0.favorite && $0.question == item.question && $0.answer == item.answer }) { return }
         update([item] + entries.filter { $0.question != item.question || $0.answer != item.answer })
     }
 
     private func update(_ values: [AssistMemory]) {
-        do { entries = try AssistMemory.store(values, recent: recent) }
+        do { notebook.entries = try AssistMemory.store(values, recent: recent) }
         catch let failure { error = failure.localizedDescription }
     }
 
@@ -165,6 +215,9 @@ struct AssistAsk: View {
 
     private func attach(_ item: AssistDocument?) {
         stop()
+        lastTerm = nil
+        learning = false
+        phrase = ""
         document = item
         reference = item != nil
         history = []
@@ -187,18 +240,39 @@ struct AssistAsk: View {
         }
     }
 
-    private func send(_ prompt: String) {
+    private func resume(_ entry: AssistMemory) {
+        attach(nil)
+        question = ""
+        history = entry.turns
+        lastTerm = entry.term
+    }
+
+    private func explain() {
+        let term = AssistMemory.phrase(phrase)
+        guard !term.isEmpty, operation == nil else { return }
+        if let saved = entries.first(where: { $0.matches(term) }) {
+            resume(saved)
+        } else {
+            send("Explain English: " + term, term: term)
+        }
+    }
+
+    private func send(_ prompt: String, term: String? = nil) {
         guard operation == nil else { return }
         guard let model = library.config.defaultModel else { error = "Choose a default model in Assist settings."; return }
         error = ""
         reference = false
         operation = Task {
             do {
-                let messages = try AssistConversation.messages(history: history, question: prompt, context: document?.text)
+                let messages = try AssistConversation.messages(history: history,
+                    question: term == nil ? prompt : AssistMemory.explanation, context: term ?? document?.text)
                 let reply = try await library.ask(messages, using: model) { text in
                     if !Task.isCancelled { partial = text }
                 }
                 try Task.checkCancellation()
+                lastTerm = term
+                learning = false
+                phrase = ""
                 history.append(AssistMessage(role: "user", content: prompt))
                 history.append(AssistMessage(role: "assistant", content: reply))
                 if recent { remember(favorite: false) }

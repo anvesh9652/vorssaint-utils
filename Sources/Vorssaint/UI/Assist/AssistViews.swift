@@ -47,7 +47,7 @@ struct AssistSettings: View {
                     VStack(alignment: .leading, spacing: 4) {
                         HStack {
                             Text("Assist").font(.title2.bold())
-                            Text("Assist 7").font(.caption.weight(.medium)).foregroundStyle(Color.accentColor)
+                            Text("Assist 9").font(.caption.weight(.medium)).foregroundStyle(Color.accentColor)
                         }
                         Text("Choose a tool for selected text, an entire field or a draft in Utilities.")
                             .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)

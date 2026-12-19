@@ -70,6 +70,18 @@ enum AssistToolsTests {
             _ = try AssistMemory.store(recent, recent: false, to: memory)
             let retained = try AssistMemory.load(memory)
             suite.expect(retained == [answers[12]], "Disabling history removes only non-favorites")
+            let word = AssistMemory(question: "Explain break the ice", answer: "Start a conversation.",
+                                    favorite: true, term: "break the ice")
+            let savedNotes = try AssistMemory.store([word] + retained, recent: false, to: memory)
+            let loadedNotes = try AssistMemory.load(memory)
+            suite.expect(savedNotes == loadedNotes && loadedNotes.last?.term == nil, "Ordinary answers coexist with vocabulary")
+            suite.expect(word.matches("  BREAK  the ice ") && !word.matches("ice"), "Exact normalized phrase lookup")
+            suite.expect(!answers[12].matches("why?"), "Regular questions never satisfy vocabulary lookup")
+            let resumed = try AssistConversation.messages(history: word.turns, question: "Examples?", context: nil)
+            suite.expect(resumed.dropFirst().map(\.content) == [word.question, word.answer, "Examples?"],
+                         "Continue only the chosen exchange without any previous attachment")
+            let cleared = try AssistMemory.store([], recent: false, to: memory)
+            suite.expect(cleared.isEmpty, "A private session retains no automatic entries")
             let first = AssistProvider(name: "Test", baseURL: "http://localhost:1234/v1", model: "demo")
             let legacy = try JSONEncoder().encode(["provider": first])
             var object = try JSONSerialization.jsonObject(with: legacy) as! [String: Any]
