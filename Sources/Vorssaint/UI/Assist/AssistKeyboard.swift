@@ -66,7 +66,6 @@ final class AssistKeyboard {
         reset()
         ShortcutCapture.end()
         complete(value)
-        AssistSession.shared.sync()
     }
 
     private func reset() {
@@ -118,8 +117,8 @@ final class AssistKeyboard {
               SessionActivity.shared.isActive, !IsSecureEventInputEnabled(),
               !AssistAccessGate.shared.blocked, Permissions.shared.accessibility,
               recorder != nil || !ShortcutCapture.isCapturing else { return pass }
-        // Leave typing in Relay's own settings and instruction field alone.
-        if recorder == nil && NSApp.keyWindow != nil {
+        // A background settings window can retain key status after recording.
+        if recorder == nil, let window = NSApp.keyWindow, NSApp.isActive || window is AssistFloatingPanel {
             if !pending.isEmpty || !consumed.isEmpty { reset() }
             modifierTap.cancel()
             clearSequence()

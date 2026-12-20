@@ -346,11 +346,20 @@ struct AssistToolEditor: View {
                     Text("Direct shortcut")
                     Spacer()
                     AssistRecorder(raw: draft.shortcut) { raw in
-                        try library.validateShortcut(raw, tool: draft.id)
-                        draft.shortcut = raw
-                        error = ""
+                        try updateShortcut(raw)
                     }
-                    if draft.shortcut != nil { Button("Clear") { draft.shortcut = nil } }
+                    if draft.shortcut != nil {
+                        Button("Clear") {
+                            do { try updateShortcut(nil) }
+                            catch let failure { error = failure.localizedDescription }
+                        }
+                    }
+                }
+                if library.conflicts.contains(draft.id) {
+                    Text("Shortcut unavailable. Choose another combination.").foregroundStyle(.orange)
+                } else {
+                    Text(saved ? "Shortcut changes apply immediately." : "Save the new tool to activate its shortcut.")
+                        .font(.caption).foregroundStyle(.secondary)
                 }
                 Text("Press keys together or tap a modifier up to three times. Single letters replace normal typing in other apps.")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
@@ -388,6 +397,16 @@ struct AssistToolEditor: View {
                 do { try library.remove(draft); back() } catch let failure { error = failure.localizedDescription }
             }
         }
+    }
+
+    private func updateShortcut(_ shortcut: String?) throws {
+        if saved {
+            try library.setShortcut(shortcut, for: draft.id)
+        } else if let shortcut {
+            try library.validateShortcut(shortcut, tool: draft.id)
+        }
+        draft.shortcut = shortcut
+        error = ""
     }
 
     private func tryExample() {

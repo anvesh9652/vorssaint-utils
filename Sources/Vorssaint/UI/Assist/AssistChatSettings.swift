@@ -48,10 +48,9 @@ struct AssistChatSettings: View {
                         Spacer()
                         AssistRecorder(raw: key) { raw in
                             try AssistLibrary.shared.validateShortcut(raw, tool: nil, chat: true)
-                            key = raw
-                            AssistSession.shared.sync()
+                            setShortcut(raw)
                         }
-                        Button("Reset") { key = AssistChat.standardKey; AssistSession.shared.sync() }
+                        Button("Reset") { setShortcut(AssistChat.standardKey) }
                     }
                     if chat.keyFailed { Text("Shortcut unavailable. Record another combination or check Accessibility.").foregroundStyle(.orange) }
                 }
@@ -79,6 +78,12 @@ struct AssistChatSettings: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
         }
+    }
+
+    private func setShortcut(_ value: String) {
+        key = value
+        UserDefaults.standard.set(value, forKey: AssistChat.shortcutKey)
+        AssistSession.shared.sync()
     }
 
     private var toolSettings: some View {

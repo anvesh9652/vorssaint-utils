@@ -241,6 +241,15 @@ final class AssistLibrary: ObservableObject {
         }
     }
 
+    func setShortcut(_ shortcut: String?, for id: UUID) throws {
+        // A new tool has no runnable definition until its first save.
+        guard let index = config.actions.firstIndex(where: { $0.id == id }) else { return }
+        if let shortcut { try validateShortcut(shortcut, tool: id) }
+        var next = config
+        next.actions[index].shortcut = shortcut
+        try save(next)
+    }
+
     func setFallback(_ enabled: Bool, for id: UUID) throws {
         var next = config
         guard let index = next.actions.firstIndex(where: { $0.id == id && $0.kind == .convert }) else { return }
@@ -263,16 +272,21 @@ final class AssistLibrary: ObservableObject {
         try save(next)
     }
 
-    func suspend() {
+    private func releaseHotkeys() {
         keys.forEach { $0.unregister() }
         keys.removeAll()
+    }
+
+    func suspend() {
+        releaseHotkeys()
         _ = AssistKeyboard.shared.configure([:])
     }
 
     func sync() {
-        suspend()
+        releaseHotkeys()
         var failed = Set<UUID>()
         guard AppFeature.assist.isAvailable, !ShortcutCapture.isCapturing else {
+            _ = AssistKeyboard.shared.configure([:])
             conflicts = []
             return
         }
