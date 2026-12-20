@@ -71,7 +71,7 @@ final class AssistChat: ObservableObject {
         insertion = Task {
             do {
                 let preset = ChatPreset(name: "", template: field.token)
-                let selected = model ?? AssistLibrary.shared.config.defaultModel
+                let selected = AssistLibrary.shared.config.chatModel(preferred: model)
                 let fields = try await values(for: preset, model: selected?.model)
                 try Task.checkCancellation()
                 guard pending == nil else { return }
@@ -159,7 +159,7 @@ final class AssistChat: ObservableObject {
         let prompt = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !prompt.isEmpty, pending == nil else { return }
         let library = AssistLibrary.shared
-        guard let ref = model ?? library.config.defaultModel else { error = "Choose a Chat model below."; return }
+        guard let ref = library.config.chatModel(preferred: model) else { error = "Choose a Chat model below."; return }
         insertion?.cancel()
         let command = ChatPreset.invocation(prompt, in: presets)
         let search = web

@@ -126,6 +126,12 @@ struct AssistConfiguration: Codable, Equatable {
 
     func active(_ id: UUID) -> Bool { !disabledProviders.contains(id) && provider(id) != nil }
 
+    func chatModel(preferred: AssistModelRef?) -> AssistModelRef? {
+        if let preferred, active(preferred.providerID) { return preferred }
+        guard let defaultModel, active(defaultModel.providerID) else { return nil }
+        return defaultModel
+    }
+
     func choices(in lists: [UUID: [String]], search: String = "") -> [AssistModelRef] {
         let terms = search.split(whereSeparator: { $0.isWhitespace }).map(String.init)
         return providers.filter { !disabledProviders.contains($0.id) }.flatMap { profile in

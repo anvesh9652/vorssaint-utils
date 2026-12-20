@@ -119,7 +119,12 @@ enum AssistToolsTests {
             suite.expect(config.route(for: tool, in: [first.id: ["demo"], second.id: ["other"]])?.id == first.id,
                          "Removed model falls back")
             suite.expect(config.route(for: tool, in: [first.id: ["demo"]])?.id == first.id, "Failed discovery falls back")
+            suite.expect(config.chatModel(preferred: override) == override, "Chat honors an active selection")
             config.disabledProviders.insert(second.id)
+            suite.expect(config.chatModel(preferred: override) == fallback, "Chat displays and uses the active default")
+            var offline = config
+            offline.disabledProviders.insert(first.id)
+            suite.expect(offline.chatModel(preferred: override) == nil, "Chat requires an active provider")
             suite.expect(config.choices(in: lists) == [fallback], "Disabled providers stay hidden even with cached models")
             suite.expect(config.route(for: tool, in: lists)?.id == first.id, "Inactive override falls back")
             suite.expect(config.route(for: tool, in: [second.id: ["demo"]]) == nil, "No implicit alternative to default")

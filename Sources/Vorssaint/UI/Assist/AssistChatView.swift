@@ -216,7 +216,7 @@ struct AssistChatView: View {
 
     private var footer: some View {
         HStack(spacing: 12) {
-            AssistModelPicker(selection: chat.model ?? library.config.defaultModel, inherits: false, compact: true) { ref in
+            AssistModelPicker(selection: library.config.chatModel(preferred: chat.model), inherits: false, compact: true) { ref in
                 chat.model = ref
                 chat.error = ""
                 chat.focus = UUID()
