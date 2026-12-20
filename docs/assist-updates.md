@@ -29,7 +29,7 @@ builds the optimized app and installs it. It prompts before replacing an
 existing app. The first compilation can take several minutes.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/anvesh9652/vorssaint-utils/codex/assist/Tools/install-assist.command -o "$HOME/Downloads/install-assist.command" &&
+curl -fsSL https://raw.githubusercontent.com/anvesh9652/vorssaint-utils/refs/heads/codex/assist/Tools/install-assist.command -o "$HOME/Downloads/install-assist.command" &&
   /bin/zsh "$HOME/Downloads/install-assist.command"
 ```
 
