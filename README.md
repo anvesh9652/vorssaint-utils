@@ -1,3 +1,5 @@
+> **Personal Assist fork** · [Install from GitHub, build locally, or switch from the original app](docs/assist-updates.md). The upstream download links below install the official build without Assist.
+
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/logo-dark.svg">

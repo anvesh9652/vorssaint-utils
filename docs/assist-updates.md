@@ -1,9 +1,86 @@
-# Updating personal Vorssaint builds
+# Install and update the Assist fork
 
-From the fork on a Mac with the Swift build tools and a stable local signing identity, run
+Use the [codex/assist branch](https://github.com/anvesh9652/vorssaint-utils/tree/codex/assist).
+The default main branch and official releases omit Assist. This is a personal source build
+for Apple Silicon Macs running macOS 14 or later. Each Mac needs Python 3, Git,
+the current Xcode Command Line Tools and write access to /Applications.
+If the tools are missing, run `xcode-select --install` and finish installation first.
+
+## If you already have Vorssaint
+
+The personal release replaces `/Applications/Vorssaint.app`. It shares the
+original bundle ID, preferences and Application Support folder. Save your work
+before proceeding. The installer archives the existing app and settings before
+the swap. It quits the app, verifies the candidate and launches it. macOS may
+ask you to approve Accessibility, Screen Recording or other permissions again
+because the local signature differs. Check Settings → Assist → Permissions.
+
+Keep the rollback folder private. If the existing app cannot export a valid
+backup, installation stops. If you use Homebrew to manage the original app,
+a cask upgrade or reinstall can replace your personal build. Use the fork
+commands below for updates. Quit any extra copy running from another folder.
+
+## Option 1 — Install from GitHub
+
+On the destination Mac, run this in Terminal. The
+[installer](../Tools/install-assist.command) clones the fork into
+`~/Developer/vorssaint-assist`, prepares local signing, runs focused tests,
+builds the optimized app and installs it. It prompts before replacing an
+existing app. The first compilation can take several minutes.
 
 ```sh
-cd ~/go-workspace/src/github.com/anvesh9652/vorssaint-utils
+curl -fsSL https://raw.githubusercontent.com/anvesh9652/vorssaint-utils/codex/assist/Tools/install-assist.command -o "$HOME/Downloads/install-assist.command" &&
+  /bin/zsh "$HOME/Downloads/install-assist.command"
+```
+
+## Option 2 — Build from a clone
+
+```sh
+git clone --branch codex/assist https://github.com/anvesh9652/vorssaint-utils.git
+cd vorssaint-utils
+python3 Tools/update-assist.py --install
+```
+
+For an existing clean clone, run `git fetch origin` and `git switch codex/assist`
+before the install command. A clone from the official repository needs the fork
+as its origin for these instructions.
+
+To compile and verify only, run these commands from the fork instead of the installer.
+
+```sh
+./Tools/setup-signing.sh
+./build.sh --test-suite=assist
+./build.sh
+./build/stage/Vorssaint.app/Contents/MacOS/Vorssaint --selftest
+```
+
+The result is `build/stage/Vorssaint.app`. For a side-by-side trial, use
+`./build.sh --dev --install` and open **Vorssaint (Developer)**. It has separate
+settings and permissions. Quit the other copy while testing shared shortcuts.
+See the [project branding rules](../TRADEMARKS.md) before redistributing builds.
+
+## Bring settings to another Mac
+
+The fork starts with that Mac’s preferences. Use Settings → Advanced →
+Export Settings on the source Mac and Import Settings on the destination
+only if you want to replace the destination’s portable settings.
+Export the destination’s own backup first. Reconnect API keys and ensure
+local model servers are available on that Mac. See [backup coverage](assist-backups.md).
+
+## Get the latest Assist version on another Mac
+
+From the checkout created above, run
+
+```sh
+git pull --ff-only origin codex/assist
+python3 Tools/update-assist.py --install
+```
+
+## Merge upstream changes on your development Mac
+
+Run from your clean fork checkout.
+
+```sh
 python3 Tools/update-assist.py
 ```
 
@@ -22,7 +99,7 @@ Official release DMGs replace the custom executable and omit Assist.
 ## Recovery
 
 Each installation prints its private backup folder under
-`~/Library/Developer/Vorssaint Backups.noindex`. It contains a checked
+`~/Library/Developer/Vorssaint Backups.noindex`. For an existing installation it contains a checked
 `Vorssaint.zip`, a settings export, raw preferences and the Assist folder.
 Keychain credentials stay on the Mac. Keep these folders private.
 
