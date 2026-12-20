@@ -246,7 +246,10 @@ enum DragSelectionWheelTests {
             while let event = NSApp.nextEvent(matching: [.leftMouseDragged, .scrollWheel, .leftMouseUp],
                                               until: deadline, inMode: .default, dequeue: true) {
                 if event.type == .scrollWheel && event.window == nil {
-                    window.sendEvent(event)
+                    // This synthetic wheel has no window number. On macOS 27
+                    // NSWindow drops it in the asynchronous tracking path.
+                    // Use the fixture's hit target for that windowless event.
+                    window.contentView?.hitTest(event.locationInWindow)?.scrollWheel(with: event)
                 } else {
                     NSApp.sendEvent(event)
                 }
