@@ -49,6 +49,8 @@ struct AssistSelectionAccessibility {
     // Chromium defers enabling its accessibility tree after a request.
     // Keep this slower first-use retry out of the normal native path.
     static func usesChromium(_ app: NSRunningApplication) -> Bool {
+        // Teams can load its web runtime outside Contents/Frameworks.
+        if ["com.microsoft.teams2", "com.microsoft.teams"].contains(app.bundleIdentifier ?? "") { return true }
         guard let frameworks = app.bundleURL?.appendingPathComponent("Contents/Frameworks") else { return false }
         let names = (try? FileManager.default.contentsOfDirectory(atPath: frameworks.path)) ?? []
         return names.contains { name in
@@ -69,7 +71,10 @@ struct AssistSelectionAccessibility {
         if let span = range(field), span.length > 0 || (value(field, originalCaret: span)?.isEmpty == false) {
             return false
         }
-        return selectedText(field, range: nil, value: nil)?.isEmpty != false
+        if let selected = selectedText(field, range: nil, value: nil) {
+            if !selected.isEmpty || value(field)?.isEmpty == false { return false }
+        }
+        return true
     }
 
     func discover() throws -> AssistSelectionFocus {
@@ -84,8 +89,10 @@ struct AssistSelectionAccessibility {
             _ = set(application, "AXManualAccessibility", kCFBooleanTrue)
             if browser { _ = set(application, "AXEnhancedUserInterface", kCFBooleanTrue) }
             let start = ProcessInfo.processInfo.systemUptime
+            // An Electron editor may publish a zero-length range before it
+            // populates the value. Stop waiting as soon as either becomes usable.
             let pendingTree = field.flatMap { range($0) } == nil
-            let retryUntil = min(deadline, start + (browser && pendingTree ? 2.55 : 0.22))
+            let retryUntil = min(deadline, start + (browser ? (pendingTree ? 2.55 : 1.1) : 0.22))
             while needsEditor(field, browser: browser), ProcessInfo.processInfo.systemUptime < retryUntil {
                 try requireFrontmost()
                 Thread.sleep(forTimeInterval: ProcessInfo.processInfo.systemUptime - start < 0.2 ? 0.015 : 0.075)
@@ -194,6 +201,20 @@ struct AssistSelectionAccessibility {
                                 editable: editable, range: range, value: value, selection: selection)
     }
 
+    func rangeLessCapture(_ focus: AssistSelectionFocus) throws -> AssistSelectionRules.CaptureDecision {
+        guard let field = focus.windowScoped ? focus.rawFocus : focus.element,
+              let role = attribute(field, kAXRoleAttribute) as? String else { return .noSelection }
+        try checkProtected(field)
+        if let ranges = attribute(field, kAXSelectedTextRangesAttribute) as? [AXValue], ranges.count > 1 {
+            throw AssistSelectionError.multipleSelections
+        }
+        let length = attribute(field, "AXSelectedTextMarkerRange").flatMap {
+            parameterized(field, "AXLengthForTextMarkerRange", $0) as? Int
+        }
+        return AssistSelectionRules.rangeLessCapture(role: role, editable: focus.editable,
+            selection: focus.selection, value: focus.value, markerLength: length)
+    }
+
     func range(_ field: AXUIElement) -> NSRange? {
         Self.range(attribute(field, kAXSelectedTextRangeAttribute))
             ?? Self.singleRange(attribute(field, kAXSelectedTextRangesAttribute))
@@ -211,9 +232,10 @@ struct AssistSelectionAccessibility {
               let count = attribute(field, kAXNumberOfCharactersAttribute) as? Int,
               count > 0, count <= 1_000_000, range.location <= count else { return nil }
         var span = CFRange(location: 0, length: count)
-        guard let parameter = AXValueCreate(.cfRange, &span),
-              let text = parameterized(field, kAXStringForRangeParameterizedAttribute, parameter) as? String,
-              text.utf16.count == count else { return nil }
+        guard let parameter = AXValueCreate(.cfRange, &span) else { return nil }
+        let plain = parameterized(field, kAXStringForRangeParameterizedAttribute, parameter) as? String
+        let text = plain ?? (parameterized(field, kAXAttributedStringForRangeParameterizedAttribute, parameter) as? NSAttributedString)?.string
+        guard let text, text.utf16.count == count else { return nil }
         return text
     }
 
@@ -272,9 +294,12 @@ struct AssistSelectionAccessibility {
                 return selected
             }
         }
-        if range == nil, let marker = attribute(field, "AXSelectedTextMarkerRange"),
-           let selected = parameterized(field, "AXStringForTextMarkerRange", marker) as? String {
-            return selected
+        if range == nil, let marker = attribute(field, "AXSelectedTextMarkerRange") {
+            if let text = parameterized(field, "AXStringForTextMarkerRange", marker) as? String, !text.isEmpty {
+                return text
+            }
+            if let rich = parameterized(field, "AXAttributedStringForTextMarkerRange", marker) as? NSAttributedString,
+               rich.length > 0 { return rich.string }
         }
         return range?.length == 0 || range == nil ? direct : nil
     }
@@ -315,16 +340,23 @@ struct AssistSelectionAccessibility {
     }
 
     private func focusedElement() -> AXUIElement? {
-        element(application, kAXFocusedUIElementAttribute)
+        let raw = element(application, kAXFocusedUIElementAttribute)
+        if let raw, let role = attribute(raw, kAXRoleAttribute) as? String,
+           ![kAXWindowRole, kAXApplicationRole].contains(role) { return raw }
+        guard let window = element(application, kAXFocusedWindowAttribute) else { return raw }
+        return element(window, kAXFocusedUIElementAttribute) ?? raw
     }
 
     private func control(from raw: AXUIElement?) -> AXUIElement? {
         guard let raw else { return nil }
         let state = values(raw, [kAXRoleAttribute, "AXEditableAncestor", kAXIsEditableAttribute, "AXEditable"])
         if let editor = Self.asElement(state["AXEditableAncestor"]), isOwned(editor),
-           isSettable(editor, kAXSelectedTextRangeAttribute) { return editor }
+           isSettable(editor, kAXSelectedTextRangeAttribute) || attribute(editor, kAXIsEditableAttribute) as? Bool == true
+            || attribute(editor, "AXEditable") as? Bool == true {
+            return editor
+        }
         if (state[kAXIsEditableAttribute] as? Bool ?? state["AXEditable"] as? Bool) == true,
-           isSettable(raw, kAXSelectedTextRangeAttribute) { return raw }
+           state[kAXRoleAttribute] as? String == "AXGroup" || isSettable(raw, kAXSelectedTextRangeAttribute) { return raw }
         // A browser may put focus on a text leaf or a formatting run.
         // Climb only within this process and stop at the web document.
         if let role = state[kAXRoleAttribute] as? String,
@@ -436,7 +468,7 @@ struct AssistSelectionAccessibility {
     private static func range(_ raw: CFTypeRef?) -> NSRange? {
         guard let raw, CFGetTypeID(raw) == AXValueGetTypeID() else { return nil }
         var result = CFRange()
-        guard AXValueGetValue(raw as! AXValue, .cfRange, &result), result.location >= 0,
+        guard AXValueGetValue(raw as! AXValue, .cfRange, &result), result.location >= 0, result.location != NSNotFound,
               result.length >= 0, result.length <= Int.max - result.location else { return nil }
         return NSRange(location: result.location, length: result.length)
     }

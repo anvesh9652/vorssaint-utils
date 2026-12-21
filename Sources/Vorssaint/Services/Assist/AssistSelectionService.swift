@@ -37,6 +37,16 @@ final class AssistSelectionService {
                 let focus = try ax.discover()
                 var decision = AssistSelectionRules.capture(selection: focus.selection, range: focus.range,
                                                             editable: focus.editable, value: focus.value)
+                if decision == .noSelection, focus.range == nil {
+                    decision = try ax.rangeLessCapture(focus)
+                    if case .field = decision {
+                        // No range to compare. Confirm that the editor still
+                        // reports an empty selection before using the value.
+                        let current = try ax.describe(focus.element, rawFocus: focus.rawFocus)
+                        guard current.range == nil, current.selection == focus.selection,
+                              try ax.rangeLessCapture(current) == decision else { throw AssistSelectionError.changed }
+                    }
+                }
                 if case .selection(let text) = decision {
                     let element = focus.windowScoped ? (focus.rawFocus ?? focus.element) : focus.element
                     guard AssistSelectionRules.sameText(
@@ -86,9 +96,9 @@ final class AssistSelectionService {
         case .conflictingSelection:
             throw AssistSelectionError.changed
         case .copy:
-            // A nonempty AX range proves a selection even when the app
-            // withholds its string. Verify the same range before and after Copy.
-            guard let range = focus.range, range.length > 0 else { throw AssistSelectionError.unsupported }
+            // An enabled Copy command can serve a text control that withholds
+            // its range. Without a range the result stays read-only.
+            guard focus.range?.length != 0 else { throw AssistSelectionError.unsupported }
             return try await Self.performOnClipboard(timeout: 1.6, requiresRestore: true, onRestore: onRestore) { work, clipboard in
                 let timing = AssistSelectionTiming.begin("Capture by Copy")
                 defer { AssistSelectionTiming.end("Capture by Copy", timing) }

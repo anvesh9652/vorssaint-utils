@@ -109,6 +109,23 @@ enum AssistSelectionRules {
         return text.replacingOccurrences(of: #"(?<=\S)[ \t]*(?=•[ \t]+)"#, with: "\n", options: .regularExpression)
     }
 
+    // With no numeric range, only a positive signal from the editor
+    // distinguishes an empty selection from an unavailable selection.
+    static func rangeLessCapture(role: String, editable: Bool, selection: String?,
+                                 value: String?, markerLength: Int?) -> CaptureDecision {
+        let editor = ["AXTextArea", "AXTextField", "AXComboBox"].contains(role)
+            || (role == "AXGroup" && editable)
+        guard editor || ["AXWebArea", "AXStaticText", "AXParagraph"].contains(role) else { return .noSelection }
+        if let markerLength, markerLength > 0 { return .copy }
+        if selection == "" || markerLength == 0 {
+            guard editor, editable, let value, !value.isEmpty else { return .noSelection }
+            return .field(value)
+        }
+        // No proof of a caret. A successful Copy may supply selected text,
+        // but a failed Copy must never be widened to the entire value.
+        return .copy
+    }
+
     static func capture(selection: String?, range: NSRange?, editable: Bool = false, value: String? = nil) -> CaptureDecision {
         if let selection, !selection.isEmpty {
             return range?.length == 0 ? .conflictingSelection : .selection(selection)

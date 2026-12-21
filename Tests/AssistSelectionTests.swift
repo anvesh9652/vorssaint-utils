@@ -91,6 +91,18 @@ func runAssistSelectionTests(_ suite: TestSuite) {
                                                value: original) == .noSelection, "Never read a full static page")
     suite.expect(AssistSelectionRules.capture(selection: "", range: caret, editable: true,
                                                value: "") == .noSelection, "Ignore empty editors")
+    func missingRange(_ role: String, _ editable: Bool, _ selection: String?, _ marker: Int?) -> AssistSelectionRules.CaptureDecision {
+        AssistSelectionRules.rangeLessCapture(role: role, editable: editable, selection: selection,
+                                              value: original, markerLength: marker)
+    }
+    suite.expect(missingRange("AXTextArea", true, "", nil) == .field(original), "Empty editor selection without a range")
+    suite.expect(missingRange("AXGroup", true, nil, 0) == .field(original), "Collapsed web marker identifies a caret")
+    suite.expect(missingRange("AXTextField", true, "", 5) == .copy, "A positive marker wins over an empty AX string")
+    suite.expect(missingRange("AXTextArea", true, nil, nil) == .copy, "Never widen an unavailable selection")
+    suite.expect(missingRange("AXWebArea", false, nil, nil) == .copy, "Allow selected page text via Copy")
+    suite.expect(missingRange("AXWebArea", false, "", 0) == .noSelection, "No page capture at a collapsed marker")
+    suite.expect(missingRange("AXButton", false, nil, nil) == .noSelection, "No Copy from unrelated controls")
+    suite.expect(missingRange("AXTextArea", false, "", nil) == .noSelection, "No whole read-only field")
     suite.expect(!AssistSelectionRules.editable(role: "AXTextArea", reported: nil, valueSettable: false,
                                            rangeSettable: true, editableAncestor: false),
                  "A selection range alone does not make terminal scrollback editable")
