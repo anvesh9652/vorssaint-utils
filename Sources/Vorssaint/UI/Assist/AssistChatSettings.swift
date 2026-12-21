@@ -90,7 +90,7 @@ struct AssistChatSettings: View {
         Group {
             Section("Tool calling") {
                 Toggle("Let the model use tools", isOn: $tools)
-                Text("Requires a model that supports function calls. Web requests may incur provider charges. The + menu can still request a single web search.")
+                Text("Automatic tools need a model that supports function calls. For any model, choose + → Web search to send your typed query to Exa. No search key required. Free usage limits apply.")
                     .foregroundStyle(.secondary)
                 ForEach(ChatTool.allCases, id: \.self) { tool in
                     ChatToolToggle(tool: tool).disabled(!tools)

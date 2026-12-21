@@ -111,9 +111,6 @@ struct ChatReply: View {
                 ForEach(Array(ChatBlock.parse(turn.output.answer).enumerated()), id: \.offset) { _, block in
                     render(block)
                 }
-                if turn.output.searchVerified == false {
-                    Text("No web citations returned. Search could not be verified.").font(.system(size: 13)).foregroundStyle(.orange)
-                }
                 HStack {
                     Spacer(minLength: 0)
                     Text(turn.model).lineLimit(1).truncationMode(.middle).help(turn.model)

@@ -59,8 +59,8 @@ enum ChatTool: String, CaseIterable, Codable {
 
     var detail: String {
         switch self {
-        case .web_search: "Ask the selected provider to search the web. Requires search support."
-        case .read_link: "Read public HTTPS pages linked in your message and send the text to the model."
+        case .web_search: "Search the web with Exa using short public search terms. Never include private text or credentials."
+        case .read_link: "Read public HTTPS links you shared in this chat, including earlier messages. Page text goes to the model."
         case .calculator: "Calculate sums, differences, products, quotients and powers."
         case .convert_units: "Convert distance, weight, temperature and duration."
         case .world_clock: "Get the current date and time in a named time zone."
@@ -89,7 +89,7 @@ enum ChatTool: String, CaseIterable, Codable {
         let units = "m, km, cm, mi, ft, in, kg, g, lb, oz, C, F, K, s, min, h"
         switch self {
         case .web_search: fields = ["query": .init(type: "string", description: "Public search terms only")]
-        case .read_link: fields = ["url": .init(type: "string", description: "Exact HTTPS URL from latest user message")]
+        case .read_link: fields = ["url": .init(type: "string", description: "Exact HTTPS URL from a user message in this conversation")]
         case .world_clock: fields = ["zone": .init(type: "string", description: "IANA identifier, e.g. Asia/Kolkata")]
         case .calculator:
             fields = ["a": .init(type: "number", description: "Left operand"),
@@ -102,10 +102,18 @@ enum ChatTool: String, CaseIterable, Codable {
         return .init(function: .init(name: rawValue, description: detail, parameters: .init(properties: fields)))
     }
 
-    struct Arguments: Decodable {
+    struct Arguments: Codable {
         var a: Double?, b: Double?, operation: String?
         var value: Double?, from: String?, to: String?
         var zone: String?, url: String?, query: String?
+    }
+
+    func arguments(_ raw: String?) throws -> Arguments {
+        guard let raw, raw.utf8.count <= 8192,
+              let args = try? JSONDecoder().decode(Arguments.self, from: Data(raw.utf8)) else {
+            throw AssistFailure("The model sent malformed arguments.")
+        }
+        return args
     }
 
     func evaluate(_ args: Arguments, now: Date = Date()) throws -> String {
@@ -142,5 +150,21 @@ enum ChatTool: String, CaseIterable, Codable {
             return String(format: "%.12g", result) + " " + to
         default: throw invalid
         }
+    }
+}
+
+extension ChatTool.Arguments {
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        func text(_ key: CodingKeys) -> String? {
+            (try? container.decode(String.self, forKey: key))?.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        func number(_ key: CodingKeys) -> Double? {
+            let value = (try? container.decode(Double.self, forKey: key)) ?? text(key).flatMap(Double.init)
+            return value?.isFinite == true ? value : nil
+        }
+        self.init(a: number(.a), b: number(.b), operation: text(.operation)?.lowercased(),
+                  value: number(.value), from: text(.from), to: text(.to),
+                  zone: text(.zone), url: text(.url), query: text(.query))
     }
 }

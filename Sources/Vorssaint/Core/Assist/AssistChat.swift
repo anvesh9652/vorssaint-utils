@@ -183,7 +183,6 @@ struct ChatOutput: Equatable {
     var tools = [String]()
     var answer = ""
     var reasoning = ""
-    var searchVerified: Bool?
     var tokens: Int?
     var seconds: Double = 0
     var rate: String {

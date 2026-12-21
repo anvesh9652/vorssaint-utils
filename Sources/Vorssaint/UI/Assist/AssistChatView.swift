@@ -93,7 +93,7 @@ struct AssistChatView: View {
             Menu {
                 Button("Fit height to conversation") { chat.resumeFitting() }
                 Button("Browse commands") { chat.draft = "/"; dismissed = false; chat.focus = UUID() }.disabled(!chat.draft.isEmpty)
-                Toggle("Web search for next send", isOn: $chat.web)
+                Toggle("Web search with Exa for next send", isOn: $chat.web)
                 Divider()
                 Button("Insert local date and time") { chat.insert(.datetime) }
                 Button("Insert clipboard text") { chat.insert(.clipboard) }
@@ -113,7 +113,7 @@ struct AssistChatView: View {
                 .help("Commands, web search and inserts").accessibilityLabel("Chat tools")
             if chat.web {
                 Button("Web ×") { chat.web = false }.disabled(chat.pending != nil)
-                    .help("Request web search from the selected provider for this message")
+                    .help("Send your typed query to Exa. With a preset, only text after the command is searched.")
             }
             ZStack(alignment: .topLeading) {
                 if chat.draft.isEmpty {

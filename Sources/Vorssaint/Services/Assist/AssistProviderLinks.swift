@@ -5,6 +5,11 @@ import Foundation
 import Darwin
 
 enum ChatLinks {
+    static func source(_ raw: String, prompts: [String]) -> String? {
+        guard !raw.isEmpty else { return nil }
+        return prompts.last { $0.contains(raw) && allowed(raw, prompt: $0) != nil }
+    }
+
     static func allowed(_ raw: String, prompt: String) -> URL? {
         guard raw.utf8.count <= 2048, let url = URL(string: raw), url.scheme == "https",
               url.user == nil, url.password == nil, url.port == nil || url.port == 443,
@@ -29,7 +34,7 @@ enum ChatLinks {
 
     // Pin the checked address for this request. No redirects, cookies, user config, proxies or shell.
     static func read(_ raw: String, prompt: String) throws -> String {
-        let failure = AssistFailure("Use a direct public HTTPS page from the current message.")
+        let failure = AssistFailure("Couldn’t read this page. Use a direct public HTTPS link without sign-in or redirects.")
         guard let url = allowed(raw, prompt: prompt), let host = url.host else { throw failure }
         var hints = addrinfo()
         hints.ai_family = AF_INET

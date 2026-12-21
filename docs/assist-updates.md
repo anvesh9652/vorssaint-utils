@@ -67,6 +67,28 @@ only if you want to replace the destination’s portable settings.
 Export the destination’s own backup first. Reconnect API keys and ensure
 local model servers are available on that Mac. See [backup coverage](assist-backups.md).
 
+## Search and read links in Chat
+
+For a one-time search, choose **+ → Web search with Exa for next send**.
+Enter up to 500 characters of public search terms. With a slash preset,
+only the text you type after the command becomes the direct search query.
+Assist sends that query to [Exa](https://exa.ai/mcp) and sends excerpts to
+your selected model. This works with models that lack native search or
+function calling. Exa's free service has rate limits and needs no account
+or search key. Your model provider's usual charges still apply.
+
+For automatic calls, enable **Settings → Assist → Chat → Tools → Let the
+model use tools** and choose the tools individually. Use a model that
+supports function calling. With **Web Search** enabled, the model can
+compose public queries from conversation context. Leave it off in private
+chats and use one-time search to control the exact query.
+
+**Read Links** lets the model request a direct public HTTPS URL from
+your messages in the current chat, including previous turns. Assist fetches
+the page without browser cookies and shares up to 16,000 characters with
+the model. For redirects, copy the final URL from your browser. Pages that
+require sign-in or JavaScript may return little or no useful text.
+
 ## Get the latest Assist version on another Mac
 
 From the checkout created above, run

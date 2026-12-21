@@ -195,7 +195,7 @@ final class AssistLibrary: ObservableObject {
         }
     }
 
-    func chat(_ messages: [AssistMessage], using ref: AssistModelRef, web: Bool, stats: Bool,
+    func chat(_ messages: [AssistMessage], using ref: AssistModelRef, webQuery: String?, stats: Bool,
               update: @escaping @MainActor (ChatOutput) -> Void) async throws -> ChatOutput {
         refresh(ref.providerID)
         await loading[ref.providerID]?.value
@@ -204,7 +204,7 @@ final class AssistLibrary: ObservableObject {
             throw AssistFailure("Chat model unavailable. Choose another active model.")
         }
         do {
-            return try await AssistClient.chat(provider, messages: messages, web: web, stats: stats,
+            return try await AssistClient.chat(provider, messages: messages, webQuery: webQuery, stats: stats,
                                                tools: ChatTool.enabled(), update: update)
         } catch let error as AssistProviderError {
             if error.denied && config.provider(ref.providerID)?.keyID == provider.keyID {

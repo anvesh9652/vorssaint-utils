@@ -200,7 +200,7 @@ final class AssistChat: ObservableObject {
         insertion?.cancel()
         let command = ChatPreset.invocation(prompt, in: presets)
         if command?.preset.fields().contains("selection") != true { panel?.highlight = nil }
-        let search = web
+        let search = web ? (command?.extra ?? prompt) : nil
         let originalClipboard = NSPasteboard.general.changeCount
         let stats = UserDefaults.standard.bool(forKey: "assist.chat.stats")
         let exchange = Exchange(prompt: prompt, model: library.config.label(ref), command: command)
@@ -224,7 +224,7 @@ final class AssistChat: ObservableObject {
                     pending?.presetText = resolved
                 }
                 let messages = completed.requestMessages(after: turns)
-                let result = try await library.chat(messages, using: ref, web: search, stats: stats) { output in
+                let result = try await library.chat(messages, using: ref, webQuery: search, stats: stats) { output in
                     guard !Task.isCancelled, self.pending?.id == exchange.id else { return }
                     self.pending?.output = output
                 }
@@ -239,7 +239,7 @@ final class AssistChat: ObservableObject {
             } catch let failure {
                 guard !Task.isCancelled else { return }
                 if draft.isEmpty { draft = prompt }
-                error = failure.localizedDescription + (search ? " Web requires a search-capable provider." : "")
+                error = failure.localizedDescription
             }
             pending = nil
             task = nil

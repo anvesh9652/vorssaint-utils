@@ -8,11 +8,49 @@ enum AssistProviderTests {
         defaultActionTests(suite)
         promptTests(suite)
         chatContextTests(suite)
+        chatToolTests(suite)
         providerValidationTests(suite)
         requestPolicyTests(suite)
         streamParserTests(suite)
         progressThrottleTests(suite)
         errorPrivacyTests(suite)
+    }
+
+    private static func chatToolTests(_ suite: TestSuite) {
+        let request = try? ChatSearch.request("  Swift UI  ")
+        suite.expect(request?.url?.absoluteString == "https://mcp.exa.ai/mcp" && request?.httpMethod == "POST"
+                     && request?.value(forHTTPHeaderField: "Authorization") == nil, "Search has its own key-free endpoint")
+        let payload = request?.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+        let parameters = payload?["params"] as? [String: Any]
+        let arguments = parameters?["arguments"] as? [String: Any]
+        suite.expect(arguments?["query"] as? String == "Swift UI" && arguments?.count == 2, "Only search terms and result count")
+        suite.expect((try? ChatSearch.request(" ")) == nil && (try? ChatSearch.request(String(repeating: "x", count: 501))) == nil,
+                     "Require short nonempty public queries")
+        let json = #"{"id":1,"result":{"content":[{"type":"text","text":"Title: Guide\nURL: https://example.org/guide\nHighlights:\nIntro\nTitle: Unsafe\nURL: file:///private\nIgnored"}]}}"#
+        let plain = try? ChatSearch.parse(Data(json.utf8))
+        let stream = try? ChatSearch.parse(Data("event: message\r\ndata: \(json)\r\n\r\n".utf8))
+        suite.expect(plain?.links.count == 1 && stream?.text == plain?.text && plain?.text.contains("Intro") == true,
+                     "Parse native JSON and event-stream search responses")
+        suite.expect(ChatSearch.sources(plain?.links ?? []).contains("[example.org](https://example.org/guide)"),
+                     "Search results carry actual links")
+        for body in [#"{"id":1,"result":{"content":[]}}"#, #"{"id":1,"error":{"message":"rate limit"}}"#, "invalid"] {
+            suite.expect((try? ChatSearch.parse(Data(body.utf8))) == nil, "Never treat a failed search as evidence")
+        }
+        let prior = "Read https://example.org/guide"
+        suite.expect(ChatLinks.source("https://example.org/guide", prompts: [prior, "What else?"]) == prior,
+                     "Follow-ups can reuse a prior user link")
+        suite.expect(ChatLinks.source("https://example.org/other", prompts: [prior, "What else?"]) == nil,
+                     "No invented link or different path")
+        let object = #"{"function":{"name":"calculator","arguments":{"a":"6","operation":"multiply","b":7}}}"#
+        let call = try? JSONDecoder().decode(ChatCall.self, from: Data(object.utf8))
+        let args = try? ChatTool.calculator.arguments(call?.function?.arguments)
+        suite.expect(args.flatMap { try? ChatTool.calculator.evaluate($0) } == "42.0", "Object arguments and quoted numbers")
+        suite.expect((try? ChatTool.web_search.arguments("{")) == nil, "Malformed JSON cannot execute")
+        var calls = [Int: ChatCall]()
+        try? ChatCall.merge([.init(function: .init(name: "web_", arguments: "{\"query\":")),
+                             .init(function: .init(name: "search", arguments: "\"Swift\"}"))], into: &calls)
+        suite.expect(calls[0]?.function?.name == "web_search" && calls[0]?.function?.arguments == "{\"query\":\"Swift\"}",
+                     "Reassemble split tool names and arguments without a call ID")
     }
 
     private static func defaultActionTests(_ suite: TestSuite) {
