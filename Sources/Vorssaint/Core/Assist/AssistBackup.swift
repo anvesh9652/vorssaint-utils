@@ -54,7 +54,8 @@ enum AssistBackup {
             case "assist.chat.presets":
                 guard let data = value as? Data else { throw invalid }
                 let presets = try JSONDecoder().decode([ChatPreset].self, from: data)
-                guard Set(presets.map(\.id)).count == presets.count else { throw invalid }
+                guard Set(presets.map(\.id)).count == presets.count,
+                      presets.compactMap(\.shortcut).allSatisfy({ AssistBinding(raw: $0) != nil }) else { throw invalid }
             default:
                 guard CFGetTypeID(value as CFTypeRef) == CFBooleanGetTypeID() else { throw invalid }
             }

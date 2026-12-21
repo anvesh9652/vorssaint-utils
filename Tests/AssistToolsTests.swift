@@ -249,6 +249,15 @@ enum AssistToolsTests {
         suite.expect(custom.command == "digest" && custom.validationError(in: starter) == nil,
                      "Pasted slash commands and multiline prompts are accepted")
         custom.name = custom.command
+        suite.expect(custom.shortcutDraft == "/digest " && !custom.canSendOnShortcut(streaming: false),
+                     "Shortcuts default to a reviewable command")
+        custom.shortcut = "physical:54*3"
+        custom.sendImmediately = true
+        suite.expect(custom.canSendOnShortcut(streaming: false) && !custom.canSendOnShortcut(streaming: true),
+                     "Only auto-send when the chat is ready")
+        var needsInput = custom
+        needsInput.template += " for {{audience}}"
+        suite.expect(!needsInput.canSendOnShortcut(streaming: false), "Required custom fields wait for input")
         let savedPresets = ChatPreset.load(try? JSONEncoder().encode([custom]))
         suite.expect(savedPresets == [custom] && ChatPreset.matches("/dig", in: savedPresets) == [custom]
                      && custom.validationError(in: savedPresets) == nil, "Saved presets reopen, match and remain editable")
@@ -324,6 +333,10 @@ enum AssistToolsTests {
         let rows = [["A","B"],["x|y","2"]]
         let blocks = ChatBlock.parse("Hello\n```swift\n  hello()\n```\n| A | B |\n|---|:--:|\n|x\\|y|2|")
         suite.expect(blocks == [.line("Hello"), .code("swift","  hello()"), .table(rows)], "Preserve code and tables")
+        suite.expect(ChatBlock.parse(ChatBlock.markdown(rows)) == [.table(rows)], "Markdown paste preserves escaped pipes")
+        let html = ChatBlock.html([["A", "B"], ["<script>alert(1)</script>", "A & B"]])
+        suite.expect(html.contains("<th>A</th>") && html.contains("<td>A &amp; B</td>") && !html.contains("<script>"),
+                     "Rich paste uses inert table cells with headers")
         suite.expect(ChatBlock.tsv(rows) == "A\tB\nx|y\t2", "Spreadsheet paste")
     }
 }

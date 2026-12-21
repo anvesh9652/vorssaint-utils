@@ -7,6 +7,14 @@ struct ChatPreset: Codable, Identifiable, Equatable {
     var id = UUID()
     var name: String
     var template: String
+    var shortcut: String?
+    var sendImmediately: Bool?
+
+    var shortcutDraft: String { "/" + command + " " }
+
+    func canSendOnShortcut(streaming: Bool) -> Bool {
+        sendImmediately == true && !streaming && fields().allSatisfy { ChatField(rawValue: $0) != nil }
+    }
 
     static let summary = Self(
         id: UUID(uuidString: "BD6600B4-3F22-4D57-B374-A858F9DBE27C")!,
@@ -30,7 +38,7 @@ struct ChatPreset: Codable, Identifiable, Equatable {
 
     static func load(_ data: Data?) -> [Self] {
         guard let data, let stored = try? JSONDecoder().decode([Self].self, from: data) else { return [summary] }
-        return stored.elementsEqual(original, by: { $0.name == $1.name && $0.template == $1.template })
+        return stored.elementsEqual(original, by: { $0.name == $1.name && $0.template == $1.template && $0.shortcut == nil })
             ? [summary] : stored
     }
 
@@ -247,6 +255,32 @@ enum ChatBlock: Equatable {
             } else if !line.isEmpty { blocks.append(.line(line)) }
         }
         return blocks
+    }
+
+    static func markdown(_ rows: [[String]]) -> String {
+        guard let header = rows.first, !header.isEmpty else { return "" }
+        var lines = rows.map { row in
+            "| " + row.map { $0.replacingOccurrences(of: "|", with: "\\|") }.joined(separator: " | ") + " |"
+        }
+        lines.insert("| " + Array(repeating: "---", count: header.count).joined(separator: " | ") + " |", at: 1)
+        return lines.joined(separator: "\n")
+    }
+
+    static func html(_ rows: [[String]]) -> String {
+        var html = "<meta charset=\"utf-8\"><table border=\"1\" cellspacing=\"0\" cellpadding=\"5\">"
+        for (index, row) in rows.enumerated() {
+            let tag = index == 0 ? "th" : "td"
+            html += "<tr>"
+            for cell in row {
+                let plain = (try? AttributedString(markdown: cell, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
+                    .map { String($0.characters) } ?? cell
+                let safe = plain.replacingOccurrences(of: "&", with: "&amp;")
+                    .replacingOccurrences(of: "<", with: "&lt;").replacingOccurrences(of: ">", with: "&gt;")
+                html += "<\(tag)>\(safe)</\(tag)>"
+            }
+            html += "</tr>"
+        }
+        return html + "</table>"
     }
 
     static func tsv(_ rows: [[String]]) -> String {

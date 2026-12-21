@@ -4,6 +4,18 @@
 import SwiftUI
 
 private final class ChatWindow: AssistFloatingPanel {
+    // Keep a transcript highlight across the click back into the editor.
+    // Never copy the editor's own draft or touch the general pasteboard.
+    var highlight: String?
+
+    override func sendEvent(_ event: NSEvent) {
+        super.sendEvent(event)
+        guard event.type == .leftMouseUp || event.type == .leftMouseDown || event.type == .keyUp,
+              let text = firstResponder as? NSTextView, !text.isEditable else { return }
+        let range = text.selectedRange()
+        highlight = range.length > 0 ? AssistSelectionRules.substring(text.string, range: range) : nil
+    }
+
     override func cancelOperation(_ sender: Any?) { AssistChat.shared.hide() }
     override func performClose(_ sender: Any?) { AssistChat.shared.hide() }
 }
@@ -29,18 +41,23 @@ final class AssistChat: ObservableObject {
     @Published var model: AssistModelRef? {
         didSet { UserDefaults.standard.set(try? JSONEncoder().encode(model), forKey: "assist.chat.model") }
     }
+    @Published var presetFailures = Set<UUID>()
     @Published var presets: [ChatPreset] {
-        didSet { UserDefaults.standard.set(try? JSONEncoder().encode(presets), forKey: "assist.chat.presets") }
+        didSet {
+            UserDefaults.standard.set(try? JSONEncoder().encode(presets), forKey: "assist.chat.presets")
+            AssistLibrary.shared.sync()
+        }
     }
     private var task: Task<Void, Never>?
     private var last: Date?
     private var panel: ChatWindow?
-    private var origin: NSRunningApplication?
+    var isKey: Bool { panel?.isKeyWindow == true }
     private var insertion: Task<Void, Never>?
 
     private func values(for template: ChatPreset, model: String?,
                         onRestore: AssistSelectionService.RestoreHandler? = nil) async throws -> [String: String] {
         let now = Date()
+        let origin = NSWorkspace.shared.frontmostApplication
         var values = [String: String]()
         for name in template.fields() {
             guard let field = ChatField(rawValue: name) else { continue }
@@ -52,6 +69,11 @@ final class AssistChat: ObservableObject {
             case .clipboard:
                 values[name] = String((NSPasteboard.general.string(forType: .string) ?? "").prefix(4000))
             case .selection:
+                if let highlight = panel?.highlight {
+                    values[name] = highlight
+                    panel?.highlight = nil
+                    continue
+                }
                 guard let origin, origin.processIdentifier != ProcessInfo.processInfo.processIdentifier else {
                     throw AssistFailure("Highlight text in another app and open Chat with its shortcut.")
                 }
@@ -74,7 +96,6 @@ final class AssistChat: ObservableObject {
                 let selected = AssistLibrary.shared.config.chatModel(preferred: model)
                 let fields = try await values(for: preset, model: selected?.model)
                 try Task.checkCancellation()
-                guard pending == nil else { return }
                 draft += fields[field.rawValue] ?? ""
                 focus = UUID()
             } catch let failure {
@@ -93,11 +114,26 @@ final class AssistChat: ObservableObject {
         if panel?.isKeyWindow == true { hide() } else { show() }
     }
 
+    func trigger(_ preset: ChatPreset) {
+        guard AppFeature.assist.isAvailable, presets.contains(preset) else { return }
+        if !isKey { show() }
+        guard panel?.isVisible == true else { return }
+        insertion?.cancel()
+        error = ""
+        let hasDraft = !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        if !hasDraft { draft = preset.shortcutDraft }
+        else if !draft.hasPrefix("/") { draft = preset.shortcutDraft + draft }
+        else if ChatPreset.invocation(draft, in: presets)?.preset.id != preset.id {
+            error = "Finish or clear the current command before starting another preset."
+        }
+        focus = UUID()
+        if !hasDraft && preset.canSendOnShortcut(streaming: pending != nil) { send() }
+    }
+
     func show() {
         guard AppFeature.assist.isAvailable, let screen = NSScreen.withMouse ?? NSScreen.main else { return }
         let minutes = UserDefaults.standard.object(forKey: "assist.chat.minutes") as? Int ?? 30
         if ChatPolicy.expired(last: last, now: Date(), minutes: minutes) { reset() }
-        origin = NSWorkspace.shared.frontmostApplication
         AssistLibrary.shared.discover()
         let window = ChatWindow(contentRect: .zero, styleMask: [.nonactivatingPanel, .borderless, .resizable],
                                 backing: .buffered, defer: false)
@@ -138,6 +174,7 @@ final class AssistChat: ObservableObject {
         insertion?.cancel()
         task?.cancel()
         task = nil
+        panel?.highlight = nil
         turns = []
         pending = nil
         draft = ""
@@ -150,9 +187,9 @@ final class AssistChat: ObservableObject {
     func stop() {
         task?.cancel()
         task = nil
-        if let pending { draft = pending.prompt }
+        if draft.isEmpty, let pending { draft = pending.prompt }
         pending = nil
-        focus = UUID()
+        if draft.isEmpty { focus = UUID() }
     }
 
     func send(custom: [String: String] = [:]) {
@@ -162,6 +199,7 @@ final class AssistChat: ObservableObject {
         guard let ref = library.config.chatModel(preferred: model) else { error = "Choose a Chat model below."; return }
         insertion?.cancel()
         let command = ChatPreset.invocation(prompt, in: presets)
+        if command?.preset.fields().contains("selection") != true { panel?.highlight = nil }
         let search = web
         let originalClipboard = NSPasteboard.general.changeCount
         let stats = UserDefaults.standard.bool(forKey: "assist.chat.stats")
@@ -169,6 +207,7 @@ final class AssistChat: ObservableObject {
         pending = exchange
         last = Date()
         draft = ""
+        focus = UUID()
         error = ""
         task = Task {
             do {
@@ -199,12 +238,11 @@ final class AssistChat: ObservableObject {
                 web = false
             } catch let failure {
                 guard !Task.isCancelled else { return }
-                draft = prompt
+                if draft.isEmpty { draft = prompt }
                 error = failure.localizedDescription + (search ? " Web requires a search-capable provider." : "")
             }
             pending = nil
             task = nil
-            focus = UUID()
         }
     }
 }

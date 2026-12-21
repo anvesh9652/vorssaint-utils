@@ -10,6 +10,10 @@ final class AssistKeyboard {
     static let shared = AssistKeyboard()
     typealias Handler = () -> Void
     private var bindings: [AssistBinding: Handler] = [:]
+    private var presetBindings: [AssistBinding: Handler] = [:]
+    private var activeBindings: [AssistBinding: Handler] {
+        AssistChat.shared.isKey ? presetBindings : bindings
+    }
     private var port: CFMachPort?
     private var source: CFRunLoopSource?
     private var recorder: ((String?) -> Void)?
@@ -34,8 +38,9 @@ final class AssistKeyboard {
         }
     }
 
-    func configure(_ next: [AssistBinding: Handler]) -> Bool {
+    func configure(_ next: [AssistBinding: Handler], presets: Set<AssistBinding> = []) -> Bool {
         bindings = next
+        presetBindings = next.filter { presets.contains($0.key) }
         if recorder != nil { return true }
         reset()
         if next.isEmpty || !Permissions.shared.accessibility {
@@ -118,7 +123,8 @@ final class AssistKeyboard {
               !AssistAccessGate.shared.blocked, Permissions.shared.accessibility,
               recorder != nil || !ShortcutCapture.isCapturing else { return pass }
         // A background settings window can retain key status after recording.
-        if recorder == nil, let window = NSApp.keyWindow, NSApp.isActive || window is AssistFloatingPanel {
+        if recorder == nil, let window = NSApp.keyWindow, NSApp.isActive || window is AssistFloatingPanel,
+           !AssistChat.shared.isKey || presetBindings.isEmpty {
             if !pending.isEmpty || !consumed.isEmpty { reset() }
             modifierTap.cancel()
             clearSequence()
@@ -170,7 +176,7 @@ final class AssistKeyboard {
             flush(proxy)
         }
         let chord = AssistBinding(flags.union(pendingKeys).union([code]))
-        if bindings[chord] != nil {
+        if activeBindings[chord] != nil {
             timeout?.cancel()
             consumed.formUnion(pendingKeys)
             pending.removeAll()
@@ -179,7 +185,7 @@ final class AssistKeyboard {
             trigger(chord)
             return type == .flagsChanged ? pass : nil
         }
-        if type == .keyDown && bindings.keys.contains(where: {
+        if type == .keyDown && activeBindings.keys.contains(where: {
             $0.flags == flags && chord.keys.isStrictSubset(of: $0.keys)
         }), let copy = event.copy() {
             if pending.isEmpty { owner = NSWorkspace.shared.frontmostApplication?.processIdentifier }
@@ -192,7 +198,7 @@ final class AssistKeyboard {
             return nil
         }
         flush(proxy)
-        if bindings[single] != nil {
+        if activeBindings[single] != nil {
             if type == .keyDown { consumed.insert(code) }
             trigger(single)
             return type == .flagsChanged ? pass : nil
@@ -224,7 +230,7 @@ final class AssistKeyboard {
         sequenceOwner = target
         sequenceTimeout?.cancel()
         let next = sequence.append(tap, at: ProcessInfo.processInfo.systemUptime)
-        let longer = recording ? next.taps < 3 : bindings.keys.contains {
+        let longer = recording ? next.taps < 3 : activeBindings.keys.contains {
             $0.codes == next.codes && $0.taps > next.taps
         }
         let complete = DispatchWorkItem { [weak self] in
@@ -243,7 +249,7 @@ final class AssistKeyboard {
     }
 
     private func trigger(_ binding: AssistBinding) {
-        guard let action = bindings[binding] else { return }
+        guard let action = activeBindings[binding] else { return }
         let target = NSWorkspace.shared.frontmostApplication?.processIdentifier
         DispatchQueue.main.async {
             guard target == NSWorkspace.shared.frontmostApplication?.processIdentifier,

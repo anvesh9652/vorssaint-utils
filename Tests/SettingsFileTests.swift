@@ -228,7 +228,7 @@ enum SettingsFileTests {
         config.defaultModel = AssistModelRef(providerID: provider.id, model: "test")
         config.actions.append(AssistAction(name: "Custom"))
         try AssistDisk.save(config, to: tools)
-        let presets = try JSONEncoder().encode([ChatPreset(name: "quick", template: "Explain {selection}")])
+        let presets = try JSONEncoder().encode([ChatPreset(name: "quick", template: "Explain {selection}", shortcut: "physical:61*2", sendImmediately: true)])
         defaults.set(presets, forKey: "assist.chat.presets")
         defaults.set(15, forKey: "assist.chat.minutes")
         defaults.set(true, forKey: "assist.chat.tools")

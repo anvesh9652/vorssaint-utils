@@ -15,6 +15,7 @@ private final class AssistNotebook: ObservableObject {
 struct AssistAsk: View {
     let source: String
     @ObservedObject private var library = AssistLibrary.shared
+    @FocusState private var followUp: Bool
     @State private var question = ""
     @State private var history: [AssistMessage] = []
     @State private var partial = ""
@@ -111,7 +112,9 @@ struct AssistAsk: View {
                         }.controlSize(.small)
                     }
                     HStack {
-                        TextField("Ask or follow up…", text: $question).onSubmit { send(question) }.disabled(operation != nil)
+                        TextField("Ask or follow up…", text: $question)
+                            .focused($followUp).onSubmit { send(question) }
+                            .onAppear { followUp = true }
                         if operation != nil {
                             ProgressView().controlSize(.small)
                             Button("Stop") { stop() }
@@ -262,6 +265,9 @@ struct AssistAsk: View {
         guard let model = library.config.defaultModel else { error = "Choose a default model in Assist settings."; return }
         error = ""
         reference = false
+        let submitted = term == nil && question == prompt
+        if submitted { question = "" }
+        followUp = true
         operation = Task {
             do {
                 let messages = try AssistConversation.messages(history: history,
@@ -276,8 +282,11 @@ struct AssistAsk: View {
                 history.append(AssistMessage(role: "user", content: prompt))
                 history.append(AssistMessage(role: "assistant", content: reply))
                 if recent { remember(favorite: false) }
-                if question == prompt { question = "" }
-            } catch let failure { if !Task.isCancelled { error = failure.localizedDescription } }
+            } catch let failure {
+                guard !Task.isCancelled else { return }
+                if submitted && question.isEmpty { question = prompt }
+                error = failure.localizedDescription
+            }
             if !Task.isCancelled { operation = nil; partial = "" }
         }
     }

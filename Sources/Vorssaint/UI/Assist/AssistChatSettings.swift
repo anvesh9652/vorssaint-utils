@@ -108,7 +108,7 @@ struct AssistChatSettings: View {
             } else {
                 Section("Prompt presets") {
                     HStack {
-                        Text("Type / in Chat to choose a preset. Review the draft before sending.")
+                        Text("Type / in Chat or assign a global shortcut to a preset.")
                             .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                         Spacer()
                         Button("New preset") { editing = ChatPreset(name: "", template: "") }
@@ -128,6 +128,16 @@ struct AssistChatSettings: View {
                                     Image(systemName: "pencil")
                                 }.contentShape(Rectangle())
                             }.buttonStyle(.plain).help("Edit /\(preset.name)")
+                            if let raw = preset.shortcut {
+                                if chat.presetFailures.contains(preset.id) {
+                                    Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange)
+                                        .help("Shortcut unavailable. Check Accessibility or record another shortcut.")
+                                }
+                                Text(AssistBinding.label(raw)).foregroundStyle(.secondary)
+                                if preset.sendImmediately == true {
+                                    Image(systemName: "paperplane").help("Sends immediately")
+                                }
+                            }
                             Button(role: .destructive) { deleting = preset } label: {
                                 Image(systemName: "trash")
                             }.buttonStyle(.borderless).help("Delete /\(preset.name)")
@@ -161,8 +171,15 @@ private struct ChatPresetEditor: View {
     private enum Field { case name, prompt }
     @FocusState private var focus: Field?
 
+    private var shortcutIssue: String? {
+        guard let raw = draft.shortcut else { return nil }
+        do { try AssistLibrary.shared.validateShortcut(raw, tool: nil, preset: draft.id) }
+        catch { return error.localizedDescription }
+        return nil
+    }
+
     var body: some View {
-        let issue = draft.validationError(in: chat.presets)
+        let issue = draft.validationError(in: chat.presets) ?? shortcutIssue
         VStack(alignment: .leading, spacing: 10) {
             Text("Command name").font(.headline)
             HStack(spacing: 5) {
@@ -170,6 +187,26 @@ private struct ChatPresetEditor: View {
                 TextField("Command name", text: $draft.name, prompt: Text("summarize"))
                     .labelsHidden().textFieldStyle(.roundedBorder).focused($focus, equals: .name)
                     .onSubmit { focus = .prompt }
+            }
+            HStack {
+                Text("Global shortcut")
+                Spacer()
+                AssistRecorder(raw: draft.shortcut) { raw in
+                    try AssistLibrary.shared.validateShortcut(raw, tool: nil, preset: draft.id)
+                    draft.shortcut = raw
+                }
+                if draft.shortcut != nil {
+                    Button("Clear") { draft.shortcut = nil; draft.sendImmediately = nil }
+                }
+            }
+            if draft.shortcut != nil {
+                Toggle("Send immediately on shortcut", isOn: Binding(
+                    get: { draft.sendImmediately == true }, set: { draft.sendImmediately = $0 }
+                ))
+                Text(draft.sendImmediately == true
+                     ? "Sends the preset and its placeholders to the chat model. Custom fields and active replies wait for review."
+                     : "Opens Chat with the command ready for you to edit and send.")
+                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             Text("Prompt").font(.headline)
             TextEditor(text: $draft.template)

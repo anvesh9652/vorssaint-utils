@@ -86,8 +86,10 @@ final class AssistSelectionService {
         case .conflictingSelection:
             throw AssistSelectionError.changed
         case .copy:
-            if selectionOnly { throw AssistSelectionError.unsupported }
-            return try await Self.performOnClipboard(timeout: 1.6, requiresRestore: true) { work, clipboard in
+            // A nonempty AX range proves a selection even when the app
+            // withholds its string. Verify the same range before and after Copy.
+            guard let range = focus.range, range.length > 0 else { throw AssistSelectionError.unsupported }
+            return try await Self.performOnClipboard(timeout: 1.6, requiresRestore: true, onRestore: onRestore) { work, clipboard in
                 let timing = AssistSelectionTiming.begin("Capture by Copy")
                 defer { AssistSelectionTiming.end("Capture by Copy", timing) }
                 let ax = AssistSelectionAccessibility(app: app, time: 1.55, check: work.check)

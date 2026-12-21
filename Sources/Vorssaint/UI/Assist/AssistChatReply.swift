@@ -6,6 +6,7 @@ import SwiftUI
 struct ChatCopy: View {
     let value: String
     let title: String
+    var table: [[String]]? = nil
     @State private var copied = false
 
     static func copy(_ text: String) {
@@ -15,7 +16,15 @@ struct ChatCopy: View {
 
     var body: some View {
         Button {
-            Self.copy(value)
+            if let table {
+                let item = NSPasteboardItem()
+                item.setString(ChatBlock.html(table), forType: .html)
+                item.setString(ChatBlock.tsv(table), forType: .init("public.utf8-tab-separated-values-text"))
+                item.setString(value, forType: .init("net.daringfireball.markdown"))
+                item.setString(value, forType: .string)
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.writeObjects([item])
+            } else { Self.copy(value) }
             copied = true
         } label: {
             Image(systemName: copied ? "checkmark" : "doc.on.doc").font(.system(size: 14)).frame(width: 26, height: 24)
@@ -159,7 +168,7 @@ struct ChatReply: View {
                 HStack {
                     Text("Table")
                     Spacer()
-                    ChatCopy(value: ChatBlock.tsv(rows), title: "Copy table for a spreadsheet")
+                    ChatCopy(value: ChatBlock.markdown(rows), title: "Copy table", table: rows)
                 }.font(.system(size: 13)).foregroundStyle(.secondary)
                 ScrollView(.horizontal) {
                     Grid(alignment: .leading, horizontalSpacing: 0, verticalSpacing: 1) {

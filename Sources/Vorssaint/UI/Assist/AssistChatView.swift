@@ -120,7 +120,7 @@ struct AssistChatView: View {
                     Text(chat.turns.isEmpty ? "Ask anything, or type / for a command" : "Ask a follow-up…")
                         .foregroundStyle(.secondary).allowsHitTesting(false).padding(.top, 2)
                 }
-                ChatInput(value: $chat.draft, focus: chat.focus, enabled: chat.pending == nil, handle: handle)
+                ChatInput(value: $chat.draft, focus: chat.focus, handle: handle)
             }.frame(height: chat.draft.contains("\n") || chat.draft.count > 70 ? 72 : 26)
             if chat.pending != nil {
                 Button { chat.stop() } label: { Image(systemName: "stop.circle.fill").font(.system(size: 23)) }.help("Stop")
@@ -282,7 +282,6 @@ struct AssistChatView: View {
 private struct ChatInput: NSViewRepresentable {
     @Binding var value: String
     let focus: UUID
-    let enabled: Bool
     let handle: (NSEvent) -> Bool
 
     final class Editor: NSTextView {
@@ -337,9 +336,8 @@ private struct ChatInput: NSViewRepresentable {
         guard let view = scroll.documentView as? Editor else { return }
         context.coordinator.owner = self
         view.handle = handle
-        view.isEditable = enabled
         if view.string != value && !view.hasMarkedText() { view.string = value }
-        if context.coordinator.focused != focus && enabled {
+        if context.coordinator.focused != focus {
             context.coordinator.focused = focus
             DispatchQueue.main.async { [weak view] in
                 guard let view else { return }

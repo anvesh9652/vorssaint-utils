@@ -220,12 +220,15 @@ final class AssistLibrary: ObservableObject {
         UserDefaults.standard.string(forKey: DefaultsKey.assistShortcut) ?? GlobalShortcut.assistDefault.storageValue
     }
 
-    func validateShortcut(_ raw: String, tool: UUID?, chat: Bool = false) throws {
+    func validateShortcut(_ raw: String, tool: UUID?, chat: Bool = false, preset: UUID? = nil) throws {
+        if let other = AssistChat.shared.presets.first(where: { item in
+            item.id != preset && (item.shortcut.map { AssistBinding.overlaps(raw, $0) } ?? false)
+        }) { throw AssistFailure("Already used by /" + other.name + ".") }
         if !chat && AssistChat.keyEnabled && AssistBinding.overlaps(AssistChat.shortcut, raw)
             && !config.actions.contains(where: { $0.id == tool && $0.shortcut == raw }) {
             throw AssistFailure("This shortcut opens Chat.")
         }
-        if chat && AssistBinding.overlaps(mainShortcut, raw) {
+        if (chat || preset != nil) && AssistBinding.overlaps(mainShortcut, raw) {
             throw AssistFailure("This shortcut opens Assist.")
         }
         if tool != nil && AssistBinding.overlaps(mainShortcut, raw) {
@@ -310,8 +313,29 @@ final class AssistLibrary: ObservableObject {
                 } else { chat.keyFailed = true }
             }
         }
+        var presetKeys = Set<AssistBinding>()
+        var presetFailures = Set<UUID>()
+        for preset in chat.presets {
+            guard let raw = preset.shortcut else { continue }
+            guard let binding = AssistBinding(raw: raw),
+                  (try? validateShortcut(raw, tool: nil, preset: preset.id)) != nil else {
+                presetFailures.insert(preset.id)
+                continue
+            }
+            physical[binding] = { chat.trigger(preset) }
+            presetKeys.insert(binding)
+        }
+        func installBindings() -> Bool {
+            let installed = AssistKeyboard.shared.configure(physical, presets: presetKeys)
+            if !installed {
+                presetFailures.formUnion(chat.presets.filter { $0.shortcut != nil }.map(\.id))
+                if chatPhysical { chat.keyFailed = true }
+            }
+            chat.presetFailures = presetFailures
+            return installed
+        }
         guard UserDefaults.standard.bool(forKey: DefaultsKey.assistShortcutEnabled) else {
-            if !AssistKeyboard.shared.configure(physical), chatPhysical { chat.keyFailed = true }
+            _ = installBindings()
             conflicts = []
             return
         }
@@ -336,9 +360,8 @@ final class AssistLibrary: ObservableObject {
                 failed.insert(action.id)
             } else { keys.append(key) }
         }
-        let installed = AssistKeyboard.shared.configure(physical)
+        let installed = installBindings()
         if !installed { failed.formUnion(physicalTools) }
-        if chatPhysical && !installed { chat.keyFailed = true }
         if AssistBinding(raw: mainShortcut) != nil { AssistSession.shared.physicalUnavailable(!installed) }
         conflicts = failed
     }
