@@ -35,6 +35,11 @@ final class AssistKeyboard {
     private init() {
         SessionActivity.shared.onChange { active in
             if !active { self.cancel(); self.reset() }
+            else { self.recoverIfNeeded() }
+        }
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification,
+                                                         object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.recoverIfNeeded() }
         }
     }
 
@@ -91,8 +96,16 @@ final class AssistKeyboard {
         source = nil
     }
 
+    private func recoverIfNeeded() {
+        guard recorder == nil, !bindings.isEmpty, SessionActivity.shared.isActive,
+              Permissions.shared.accessibility else { return }
+        if let port, CFMachPortIsValid(port), CGEvent.tapIsEnabled(tap: port) { return }
+        reset()
+        _ = install()
+    }
+
     private func install() -> Bool {
-        if let port, CGEvent.tapIsEnabled(tap: port) { return true }
+        if let port, CFMachPortIsValid(port), CGEvent.tapIsEnabled(tap: port) { return true }
         stop()
         guard AXIsProcessTrusted(), !AssistAccessGate.shared.blocked else { return false }
         let types: [CGEventType] = [.flagsChanged, .keyDown, .keyUp, .leftMouseDown, .rightMouseDown, .otherMouseDown]

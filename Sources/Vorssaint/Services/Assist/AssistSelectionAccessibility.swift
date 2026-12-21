@@ -14,6 +14,7 @@ struct AssistSelectionFocus {
     let range: NSRange?
     let value: String?
     let selection: String?
+    var selectionSource: AXUIElement?
 }
 
 /// Every remote AX message uses the time remaining in this operation's
@@ -83,7 +84,7 @@ struct AssistSelectionAccessibility {
         var raw = focusedElement()
         try checkProtected(raw)
         var field = control(from: raw)
-        if field == nil, let selection = try readOnlySelection(raw) { return selection }
+        if let selection = try containerSelection(raw, field: field) { return selection }
         let browser = (field.map { range($0) == nil || value($0)?.isEmpty != false } ?? true) && Self.usesChromium(app)
         if needsEditor(field, browser: browser) {
             _ = set(application, "AXManualAccessibility", kCFBooleanTrue)
@@ -99,7 +100,7 @@ struct AssistSelectionAccessibility {
                 raw = focusedElement()
                 try checkProtected(raw)
                 field = control(from: raw)
-                if field == nil, let selection = try readOnlySelection(raw) { return selection }
+                if let selection = try containerSelection(raw, field: field) { return selection }
             }
         }
         if field == nil, let root = raw ?? element(application, kAXFocusedWindowAttribute) {
@@ -121,9 +122,35 @@ struct AssistSelectionAccessibility {
                                 editable: false, range: nil, value: nil, selection: selection)
     }
 
+    // Browsers often focus a link or a text leaf while publishing the
+    // selection only on the enclosing document. Never copy its whole value.
+    private func containerSelection(_ raw: AXUIElement?, field: AXUIElement?) throws -> AssistSelectionFocus? {
+        if field == nil, let direct = try readOnlySelection(raw) { return direct }
+        guard let raw, field == nil || sameElement(field, raw),
+              let role = attribute(raw, kAXRoleAttribute) as? String,
+              ["AXStaticText", "AXLink", "AXGroup", "AXParagraph", "AXHeading"].contains(role) else { return nil }
+        let until = min(deadline, ProcessInfo.processInfo.systemUptime + 0.10)
+        var node = raw
+        for _ in 0..<16 {
+            guard ProcessInfo.processInfo.systemUptime < until else { break }
+            let state = values(node, [kAXRoleAttribute, kAXIsEditableAttribute, "AXEditable", "AXEditableAncestor"])
+            guard let role = state[kAXRoleAttribute] as? String,
+                  ![kAXTextFieldRole, kAXTextAreaRole, kAXComboBoxRole, kAXWindowRole, kAXApplicationRole].contains(role),
+                  state[kAXIsEditableAttribute] as? Bool != true, state["AXEditable"] as? Bool != true,
+                  Self.asElement(state["AXEditableAncestor"]) == nil else { break }
+            try checkProtected(node)
+            if role == "AXWebArea" {
+                return try readOnlySelection(node, reportedFocus: raw)
+            }
+            guard let parent = element(node, kAXParentAttribute) else { break }
+            node = parent
+        }
+        return nil
+    }
+
     // A viewer, web area or other focused container can expose a selection
     // without ever exposing an editor. Never use the container as a paste target.
-    private func readOnlySelection(_ raw: AXUIElement?) throws -> AssistSelectionFocus? {
+    private func readOnlySelection(_ raw: AXUIElement?, reportedFocus: AXUIElement? = nil) throws -> AssistSelectionFocus? {
         guard let raw else { return nil }
         let span = range(raw)
         guard let text = selectedText(raw, range: span, value: nil), !text.isEmpty else { return nil }
@@ -131,8 +158,8 @@ struct AssistSelectionAccessibility {
             throw AssistSelectionError.multipleSelections
         }
         guard let window = element(application, kAXFocusedWindowAttribute) else { return nil }
-        return AssistSelectionFocus(element: window, windowScoped: true, rawFocus: raw,
-                                    editable: false, range: nil, value: nil, selection: text)
+        return AssistSelectionFocus(element: window, windowScoped: true, rawFocus: reportedFocus ?? raw,
+                                    editable: false, range: nil, value: nil, selection: text, selectionSource: raw)
     }
 
     /// Re-read the original app's focus. Never switch to or refocus a field
@@ -282,7 +309,7 @@ struct AssistSelectionAccessibility {
 
     private func selection(on field: AXUIElement, range: NSRange?, value: String?,
                            direct: String?) -> String? {
-        if let direct, !direct.isEmpty || range?.length == 0 { return direct }
+        if let direct, !direct.isEmpty { return direct }
         if let range, range.length > 0 {
             var cfRange = CFRange(location: range.location, length: range.length)
             if let parameter = AXValueCreate(.cfRange, &cfRange),
@@ -294,7 +321,8 @@ struct AssistSelectionAccessibility {
                 return selected
             }
         }
-        if range == nil, let marker = attribute(field, "AXSelectedTextMarkerRange") {
+        if range == nil || attribute(field, kAXRoleAttribute) as? String == "AXWebArea",
+           let marker = attribute(field, "AXSelectedTextMarkerRange") {
             if let text = parameterized(field, "AXStringForTextMarkerRange", marker) as? String, !text.isEmpty {
                 return text
             }

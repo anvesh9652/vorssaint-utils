@@ -87,7 +87,7 @@ final class AssistChat: ObservableObject {
         return values
     }
 
-    func insert(_ field: ChatField) {
+    func insert(_ field: ChatField, apply: ((String) -> Void)? = nil) {
         insertion?.cancel()
         error = ""
         insertion = Task {
@@ -96,8 +96,11 @@ final class AssistChat: ObservableObject {
                 let selected = AssistLibrary.shared.config.chatModel(preferred: model)
                 let fields = try await values(for: preset, model: selected?.model)
                 try Task.checkCancellation()
-                draft += fields[field.rawValue] ?? ""
-                focus = UUID()
+                guard let value = fields[field.rawValue], !value.isEmpty else {
+                    throw AssistFailure("No text available for " + field.token + ".")
+                }
+                if let apply { apply(value) }
+                else { draft += value; focus = UUID() }
             } catch let failure {
                 if !Task.isCancelled { error = failure.localizedDescription }
             }
@@ -227,7 +230,7 @@ final class AssistChat: ObservableObject {
                 let results = turns.last { !$0.output.searchLinks.isEmpty }?.output.searchLinks ?? []
                 let result = try await library.chat(messages, using: ref, webQuery: search, stats: stats,
                                                     previousResults: results) { output in
-                    guard !Task.isCancelled, self.pending?.id == exchange.id else { return }
+                    guard !Task.isCancelled, self.pending?.id == exchange.id, self.pending?.output != output else { return }
                     self.pending?.output = output
                 }
                 try Task.checkCancellation()

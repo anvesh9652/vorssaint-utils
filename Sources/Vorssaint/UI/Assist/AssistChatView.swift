@@ -28,6 +28,12 @@ struct AssistChatView: View {
     @ObservedObject private var library = AssistLibrary.shared
     @AppStorage("assist.chat.command") private var command = false
     @State private var index = 0
+    @State private var caret = NSRange(location: 0, length: 0)
+    @State private var editor = ChatInput.Access()
+    private var completion: ChatFieldCompletion? {
+        dismissed ? nil : ChatFieldCompletion(chat.draft, selection: caret)
+    }
+    private var suggestionCount: Int { completion?.fields.count ?? matches.count }
     private var customFields: [String] {
         ChatPreset.invocation(chat.draft, in: chat.presets)?.customFields ?? []
     }
@@ -56,7 +62,9 @@ struct AssistChatView: View {
         VStack(spacing: 0) {
             composer.fixedSize(horizontal: false, vertical: true).measureChatHeight()
             Divider()
-            if !customFields.isEmpty {
+            if let completion {
+                fieldSuggestions(completion)
+            } else if !customFields.isEmpty {
                 fields
             } else if !matches.isEmpty {
                 suggestions
@@ -81,6 +89,7 @@ struct AssistChatView: View {
                 following = true
             }
         }
+        .onChange(of: caret) { _, _ in index = 0; dismissed = false }
         .onChange(of: chat.draft) { _, _ in
             index = 0
             dismissed = false
@@ -117,11 +126,17 @@ struct AssistChatView: View {
             }
             ZStack(alignment: .topLeading) {
                 if chat.draft.isEmpty {
-                    Text(chat.turns.isEmpty ? "Ask anything, or type / for a command" : "Ask a follow-up…")
+                    Text(chat.turns.isEmpty ? "Ask anything, / for presets, # for placeholders" : "Ask a follow-up…")
                         .foregroundStyle(.secondary).allowsHitTesting(false).padding(.top, 2)
                 }
-                ChatInput(value: $chat.draft, focus: chat.focus, handle: handle)
-            }.frame(height: chat.draft.contains("\n") || chat.draft.count > 70 ? 72 : 26)
+                Text(verbatim: chat.draft + "\u{200B}")
+                    .lineLimit(6).fixedSize(horizontal: false, vertical: true)
+                    .padding(.vertical, 3).frame(maxWidth: .infinity, alignment: .leading)
+                    .hidden().accessibilityHidden(true)
+                    .overlay {
+                        ChatInput(value: $chat.draft, caret: $caret, access: editor, focus: chat.focus, handle: handle)
+                    }
+            }.frame(minHeight: 26)
             if chat.pending != nil {
                 Button { chat.stop() } label: { Image(systemName: "stop.circle.fill").font(.system(size: 23)) }.help("Stop")
             } else {
@@ -130,6 +145,40 @@ struct AssistChatView: View {
                     .help("Send")
             }
         }.font(.system(size: 15)).buttonStyle(.plain).padding(.horizontal, 18).padding(.top, 13).padding(.bottom, 7)
+    }
+
+    private func fieldSuggestions(_ completion: ChatFieldCompletion) -> some View {
+        ScrollViewReader { reader in
+            ScrollView {
+                VStack(spacing: 3) {
+                    ForEach(completion.fields.indices, id: \.self) { i in
+                        let field = completion.fields[i]
+                        Button { insert(field, completion) } label: {
+                            HStack {
+                                Text(field.token).monospaced().foregroundStyle(Color.accentColor)
+                                Text(field.detail).foregroundStyle(.secondary).lineLimit(1)
+                                Spacer()
+                                if i == index { Image(systemName: "return") }
+                            }.padding(9).contentShape(Rectangle())
+                                .background(i == index ? Color.accentColor.opacity(0.15) : .clear, in: RoundedRectangle(cornerRadius: 8))
+                        }.buttonStyle(.plain).id(i)
+                    }
+                }.padding(9).measureChatHeight()
+            }.onChange(of: index) { _, i in reader.scrollTo(i) }
+        }
+    }
+
+    private func insert(_ field: ChatField, _ completion: ChatFieldCompletion) {
+        // Show the actual value before sending. Pasted code containing braces
+        // must never trigger a clipboard or selection read.
+        let original = chat.draft
+        dismissed = true
+        chat.insert(field) { value in
+            guard let view = editor.view, view.string == original, !view.hasMarkedText() else { return }
+            view.window?.makeFirstResponder(view)
+            view.insertText(value, replacementRange: completion.range)
+            view.scrollRangeToVisible(view.selectedRange())
+        }
     }
 
     private var suggestions: some View {
@@ -249,6 +298,10 @@ struct AssistChatView: View {
     }
 
     private func submit() {
+        if let completion {
+            if completion.fields.indices.contains(index) { insert(completion.fields[index], completion) }
+            return
+        }
         let list = matches
         if list.indices.contains(index) { select(list[index]) }
         else if !missingValue { chat.send(custom: values) }
@@ -257,20 +310,21 @@ struct AssistChatView: View {
     private func handle(_ event: NSEvent) -> Bool {
         let flags = event.modifierFlags
         let key = event.keyCode
+        let count = suggestionCount
         if key == 53 {
-            if !matches.isEmpty { dismissed = true }
+            if count > 0 { dismissed = true }
             else { chat.hide() }
             return true
         }
-        if !matches.isEmpty {
+        if count > 0 {
+            if key == 48 { submit(); return true }
             if key == 125 || key == 126 || (flags.contains(.control) && (key == 35 || key == 45)) {
-                let count = matches.count
                 index = (index + (key == 126 || key == 35 ? -1 : 1) + count) % count
                 return true
             }
         }
         guard key == 36 || key == 76 else { return false }
-        if !matches.isEmpty || ChatPolicy.sends(command: flags.contains(.command), shift: flags.contains(.shift),
+        if count > 0 || ChatPolicy.sends(command: flags.contains(.command), shift: flags.contains(.shift),
                                                  commandRequired: command) {
             submit()
             return true
@@ -280,7 +334,10 @@ struct AssistChatView: View {
 }
 
 private struct ChatInput: NSViewRepresentable {
+    final class Access { weak var view: Editor? }
     @Binding var value: String
+    @Binding var caret: NSRange
+    let access: Access
     let focus: UUID
     let handle: (NSEvent) -> Bool
 
@@ -304,7 +361,14 @@ private struct ChatInput: NSViewRepresentable {
         var focused: UUID?
         init(_ owner: ChatInput) { self.owner = owner }
         func textDidChange(_ notification: Notification) {
-            if let view = notification.object as? Editor { owner.value = view.string }
+            guard let view = notification.object as? Editor else { return }
+            owner.value = view.string
+            owner.caret = view.selectedRange()
+        }
+        func textViewDidChangeSelection(_ notification: Notification) {
+            guard let view = notification.object as? Editor, view.string == owner.value else { return }
+            let next = view.selectedRange()
+            if next != owner.caret { owner.caret = next }
         }
     }
 
@@ -313,7 +377,11 @@ private struct ChatInput: NSViewRepresentable {
     func makeNSView(context: Context) -> NSScrollView {
         let scroll = NSScrollView()
         scroll.drawsBackground = false
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.scrollerStyle = .overlay
         let view = Editor(frame: .zero)
+        access.view = view
         view.delegate = context.coordinator
         view.isRichText = false
         view.drawsBackground = false
@@ -336,13 +404,18 @@ private struct ChatInput: NSViewRepresentable {
         guard let view = scroll.documentView as? Editor else { return }
         context.coordinator.owner = self
         view.handle = handle
-        if view.string != value && !view.hasMarkedText() { view.string = value }
+        if view.string != value && !view.hasMarkedText() {
+            view.delegate = nil
+            view.string = value
+            view.delegate = context.coordinator
+        }
         if context.coordinator.focused != focus {
             context.coordinator.focused = focus
             DispatchQueue.main.async { [weak view] in
                 guard let view else { return }
                 view.window?.makeFirstResponder(view)
                 view.setSelectedRange(NSRange(location: view.string.utf16.count, length: 0))
+                view.scrollRangeToVisible(view.selectedRange())
             }
         }
     }

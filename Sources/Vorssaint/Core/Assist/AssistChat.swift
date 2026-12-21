@@ -198,9 +198,13 @@ struct ChatOutput: Equatable {
             let open = "<\(tag)>"
             if open.hasPrefix(start) { output.answer = ""; return output }
             guard start.hasPrefix(open) else { continue }
-            let parts = start.dropFirst(open.count).components(separatedBy: "</\(tag)>")
-            output.reasoning += parts[0]
-            output.answer = parts.dropFirst().joined(separator: "</\(tag)>").trimmingCharacters(in: .newlines)
+            let close = "</\(tag)>"
+            let parts = start.dropFirst(open.count).components(separatedBy: close)
+            var thought = parts[0]
+            if parts.count == 1, let start = thought.lastIndex(of: "<"),
+               close.hasPrefix(thought[start...]) { thought.removeSubrange(start...) }
+            output.reasoning += thought
+            output.answer = parts.dropFirst().joined(separator: close).trimmingCharacters(in: .newlines)
             break
         }
         return output
@@ -209,6 +213,10 @@ struct ChatOutput: Equatable {
 
 enum ChatBlock: Equatable {
     case line(String)
+    case gap
+    case divider
+    case quote(String)
+    case item(marker: String, text: String, depth: Int)
     case code(String, String)
     case table([[String]])
 
@@ -231,13 +239,23 @@ enum ChatBlock: Equatable {
         }
         var i = 0
         while i < lines.count {
-            let line = lines[i].trimmingCharacters(in: .whitespaces)
+            let source = lines[i]
+            let line = source.trimmingCharacters(in: .whitespaces)
             i += 1
+            if line.isEmpty { continue }
+            if i > 1, !blocks.isEmpty, lines[i - 2].trimmingCharacters(in: .whitespaces).isEmpty {
+                blocks.append(.gap)
+            }
             if line.hasPrefix("~~~") || line.hasPrefix("```") {
                 let fence = String(line.prefix(while: { $0 == line.first }))
                 let start = i
-                while i < lines.count && lines[i].trimmingCharacters(in: .whitespaces) != fence { i += 1 }
-                blocks.append(.code(String(line.dropFirst(fence.count)), lines[start..<i].joined(separator: "\n")))
+                while i < lines.count {
+                    let candidate = lines[i].trimmingCharacters(in: .whitespaces)
+                    if candidate.hasPrefix(fence), candidate.allSatisfy({ $0 == fence.first }) { break }
+                    i += 1
+                }
+                let language = line.dropFirst(fence.count).trimmingCharacters(in: .whitespaces)
+                blocks.append(.code(language, lines[start..<i].joined(separator: "\n")))
                 i += 1
             } else if line.contains("|"), i < lines.count, lines[i].contains("|"),
                       cells(lines[i]).count == cells(line).count,
@@ -247,12 +265,28 @@ enum ChatBlock: Equatable {
                       }) {
                 var rows = [cells(line)]
                 i += 1
-                while i < lines.count, lines[i].contains("|"), !lines[i].hasPrefix("```") {
+                while i < lines.count, lines[i].contains("|") {
+                    let next = lines[i].trimmingCharacters(in: .whitespaces)
+                    guard !next.hasPrefix("```"), !next.hasPrefix("~~~") else { break }
                     rows.append(cells(lines[i]))
                     i += 1
                 }
                 blocks.append(.table(rows))
-            } else if !line.isEmpty { blocks.append(.line(line)) }
+            } else if line.count >= 3, let first = line.first, "-*_".contains(first), line.allSatisfy({ $0 == first }) {
+                blocks.append(.divider)
+            } else if line == ">" || line.hasPrefix("> ") {
+                blocks.append(.quote(String(line.dropFirst(2))))
+            } else if let match = line.firstMatch(of: #/^([-*+] |[0-9]{1,9}[.)] )(.+)/#) {
+                let prefix = match.1.dropLast()
+                var marker = prefix.count == 1 ? "•" : String(prefix)
+                var body = String(match.2)
+                if body.hasPrefix("[ ] ") || body.lowercased().hasPrefix("[x] ") {
+                    marker = body.hasPrefix("[ ] ") ? "☐" : "☑"
+                    body.removeFirst(4)
+                }
+                let indent = source.prefix(while: { $0.isWhitespace }).reduce(0) { $0 + ($1 == "\t" ? 4 : 1) }
+                blocks.append(.item(marker: marker, text: body, depth: min(5, indent / 2)))
+            } else { blocks.append(.line(line)) }
         }
         return blocks
     }

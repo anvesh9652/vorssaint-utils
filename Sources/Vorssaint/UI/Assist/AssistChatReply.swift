@@ -108,9 +108,7 @@ struct ChatReply: View {
             if streaming && turn.output.answer.isEmpty {
                 ProgressView().controlSize(.small)
             } else {
-                ForEach(Array(ChatBlock.parse(turn.output.answer).enumerated()), id: \.offset) { _, block in
-                    render(block)
-                }
+                ChatMarkdown(answer: turn.output.answer).equatable()
                 HStack {
                     Spacer(minLength: 0)
                     Text(turn.model).lineLimit(1).truncationMode(.middle).help(turn.model)
@@ -120,6 +118,26 @@ struct ChatReply: View {
             }
         }.font(.system(size: 15)).frame(maxWidth: .infinity, alignment: .leading)
     }
+
+}
+
+// Streaming updates should not parse completed turns or rebuild unchanged
+// inline Markdown, code and tables on each token.
+private struct ChatMarkdown: View, Equatable {
+    let answer: String
+
+    var body: some View {
+        let blocks = ChatBlock.parse(answer)
+        VStack(alignment: .leading, spacing: 5) {
+            ForEach(blocks.indices, id: \.self) { i in
+                ChatMarkdownBlock(block: blocks[i]).equatable()
+            }
+        }.transaction { $0.animation = nil }
+    }
+}
+
+private struct ChatMarkdownBlock: View, Equatable {
+    let block: ChatBlock
 
     private static let links = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
 
@@ -137,15 +155,26 @@ struct ChatReply: View {
         return Text(text)
     }
 
-    @ViewBuilder private func render(_ block: ChatBlock) -> some View {
+    @ViewBuilder var body: some View {
         switch block {
+        case .gap:
+            Color.clear.frame(height: 2)
+        case .divider:
+            Divider().padding(.vertical, 4)
+        case .quote(let value):
+            inline(value).foregroundStyle(.secondary).textSelection(.enabled)
+                .padding(.leading, 10).lineSpacing(3)
+                .overlay(alignment: .leading) { Capsule().fill(.secondary.opacity(0.5)).frame(width: 3) }
+        case let .item(marker, value, depth):
+            HStack(alignment: .firstTextBaseline, spacing: 7) {
+                Text(verbatim: marker).monospacedDigit().foregroundStyle(.secondary)
+                inline(value).textSelection(.enabled).lineSpacing(3)
+            }.padding(.leading, CGFloat(depth) * 14)
         case .line(let value):
             let heading = value.prefix(while: { $0 == "#" })
-            if !heading.isEmpty && value.dropFirst(heading.count).first == " " {
+            if (1...6).contains(heading.count) && value.dropFirst(heading.count).first == " " {
                 inline(String(value.dropFirst(heading.count + 1))).font(.system(size: heading.count == 1 ? 17 : 16, weight: .semibold))
                     .textSelection(.enabled)
-            } else if value.hasPrefix("- ") || value.hasPrefix("* ") {
-                HStack(alignment: .firstTextBaseline) { Text("•"); inline(String(value.dropFirst(2))).textSelection(.enabled) }
             } else {
                 inline(value).textSelection(.enabled).lineSpacing(3)
             }

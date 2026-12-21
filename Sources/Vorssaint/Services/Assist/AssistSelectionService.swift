@@ -48,7 +48,7 @@ final class AssistSelectionService {
                     }
                 }
                 if case .selection(let text) = decision {
-                    let element = focus.windowScoped ? (focus.rawFocus ?? focus.element) : focus.element
+                    let element = focus.windowScoped ? (focus.selectionSource ?? focus.rawFocus ?? focus.element) : focus.element
                     guard AssistSelectionRules.sameText(
                         ax.selectedText(element, range: ax.range(element), value: focus.value), text
                     ) else {

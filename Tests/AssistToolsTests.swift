@@ -301,6 +301,21 @@ enum AssistToolsTests {
         suite.expect(context.fields() == ["date", "selection", "input"], "Recognize both placeholder formats")
         suite.expect(context.expand(["date":"today","selection":"{date}","input":"go"]) == "today {date} {date} {unknown} go",
                      "Pasted content stays literal and unsupported single braces are preserved")
+        func completion(_ value: String) -> ChatFieldCompletion? {
+            ChatFieldCompletion(value, selection: NSRange(location: value.utf16.count, length: 0))
+        }
+        suite.expect(completion("#")?.fields == ChatField.allCases, "Hash offers preset fields")
+        suite.expect(completion("Use #DATE")?.fields.first == .date, "Exact field first")
+        let prefix = "🍎 #SeL"
+        let middle = ChatFieldCompletion(prefix + " here", selection: NSRange(location: prefix.utf16.count, length: 0))
+        suite.expect(middle?.fields == [.selection] && middle?.range == NSRange(location: 3, length: 4), "Replace just the hash query")
+        suite.expect(["C#", "https://a/#app", "# heading", "#unknown"].allSatisfy { completion($0) == nil }, "Ignore literal hashes")
+        suite.expect(ChatOutput.split("<think>notes</thi", reasoning: "").reasoning == "notes", "Hide partial closing tag")
+        suite.expect(ChatBlock.parse("1. Plan\n  - [x] Done\n\n> Note\n---") == [
+            .item(marker: "1.", text: "Plan", depth: 0), .item(marker: "☑", text: "Done", depth: 1),
+            .gap, .quote("Note"), .divider], "Nested tasks, paragraph breaks and quotes")
+        suite.expect(ChatBlock.parse("~~~ swift\n  test()") == [.code("swift", "  test()")], "Open streaming fence")
+        suite.expect(ChatBlock.parse("~~~ swift\n  test()\n~~~~\nEnd") == [.code("swift", "  test()"), .line("End")], "Longer fence")
         suite.expect(ChatField.allCases.count == 10 && ChatTool.allCases.count == 5, "Chat context and tool catalog")
         let defaults = UserDefaults(suiteName: "vorss.tests.assist-chat-tools")!
         suite.expect(ChatTool.enabled(defaults).isEmpty, "No tool requests by default")

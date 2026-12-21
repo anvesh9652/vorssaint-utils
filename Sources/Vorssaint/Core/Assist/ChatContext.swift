@@ -9,7 +9,7 @@ enum ChatField: String, CaseIterable {
 
     var detail: String {
         switch self {
-        case .app: "App in front when Chat opened"
+        case .app: "Current foreground app"
         case .model: "Selected model"
         case .clipboard: "Clipboard text · up to 4,000 characters"
         case .selection: "Highlighted text only · requires Accessibility"
@@ -35,6 +35,31 @@ enum ChatField: String, CaseIterable {
         default: return ""
         }
         return formatter.string(from: date)
+    }
+}
+
+/// Match a hash at a word boundary, using the UTF-16 caret supplied by AppKit.
+struct ChatFieldCompletion: Equatable {
+    let range: NSRange
+    let fields: [ChatField]
+
+    init?(_ text: String, selection: NSRange) {
+        guard selection.length == 0, selection.location <= text.utf16.count,
+              let caret = Range(selection, in: text)?.lowerBound else { return nil }
+        var start = caret
+        while start > text.startIndex {
+            let previous = text.index(before: start)
+            guard text[previous].isLetter else { break }
+            start = previous
+        }
+        guard start > text.startIndex else { return nil }
+        let hash = text.index(before: start)
+        guard text[hash] == "#", hash == text.startIndex || text[text.index(before: hash)].isWhitespace else { return nil }
+        let query = text[start..<caret].lowercased()
+        let matches = ChatField.allCases.filter { query.isEmpty || $0.rawValue.contains(query) }
+        guard !matches.isEmpty else { return nil }
+        fields = matches.filter { $0.rawValue == query } + matches.filter { $0.rawValue != query }
+        range = NSRange(hash..<caret, in: text)
     }
 }
 
