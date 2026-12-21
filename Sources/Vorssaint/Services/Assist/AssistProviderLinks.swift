@@ -51,7 +51,7 @@ enum ChatLinks {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/curl")
         process.environment = [:]
-        process.arguments = ["-q", "--silent", "--fail", "--globoff", "--proto", "=https", "--noproxy", "*",
+        process.arguments = ["-q", "--silent", "--compressed", "--fail", "--globoff", "--proto", "=https", "--noproxy", "*",
                              "--max-time", "10", "--max-filesize", "1000000", "--resolve", "\(host):443:\(ip)",
                              "--write-out", "\n%{response_code} %{content_type}", "--url", url.absoluteString]
         let pipe = Pipe()

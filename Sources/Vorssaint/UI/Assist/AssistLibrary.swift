@@ -196,6 +196,7 @@ final class AssistLibrary: ObservableObject {
     }
 
     func chat(_ messages: [AssistMessage], using ref: AssistModelRef, webQuery: String?, stats: Bool,
+              previousResults: [URL],
               update: @escaping @MainActor (ChatOutput) -> Void) async throws -> ChatOutput {
         refresh(ref.providerID)
         await loading[ref.providerID]?.value
@@ -205,7 +206,7 @@ final class AssistLibrary: ObservableObject {
         }
         do {
             return try await AssistClient.chat(provider, messages: messages, webQuery: webQuery, stats: stats,
-                                               tools: ChatTool.enabled(), update: update)
+                                               tools: ChatTool.enabled(), previousResults: previousResults, update: update)
         } catch let error as AssistProviderError {
             if error.denied && config.provider(ref.providerID)?.keyID == provider.keyID {
                 invalidate(ref.providerID)

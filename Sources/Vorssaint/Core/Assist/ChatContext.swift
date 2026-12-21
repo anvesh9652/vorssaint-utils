@@ -60,7 +60,7 @@ enum ChatTool: String, CaseIterable, Codable {
     var detail: String {
         switch self {
         case .web_search: "Search the web with Exa using short public search terms. Never include private text or credentials."
-        case .read_link: "Read public HTTPS links you shared in this chat, including earlier messages. Page text goes to the model."
+        case .read_link: "Read public HTTPS pages from search results or links you shared in this chat. Page text goes to the model."
         case .calculator: "Calculate sums, differences, products, quotients and powers."
         case .convert_units: "Convert distance, weight, temperature and duration."
         case .world_clock: "Get the current date and time in a named time zone."
@@ -84,12 +84,16 @@ enum ChatTool: String, CaseIterable, Codable {
         let function: Function
     }
 
+    static let pickResult = Schema(function: .init(
+        name: "read_link", description: "Read a relevant result when the excerpts lack detail. Select up to two results.",
+        parameters: .init(properties: ["result": .init(type: "integer", description: "Result number starting at 1")])))
+
     var schema: Schema {
         let fields: [String: Schema.Parameter]
         let units = "m, km, cm, mi, ft, in, kg, g, lb, oz, C, F, K, s, min, h"
         switch self {
         case .web_search: fields = ["query": .init(type: "string", description: "Public search terms only")]
-        case .read_link: fields = ["url": .init(type: "string", description: "Exact HTTPS URL from a user message in this conversation")]
+        case .read_link: fields = ["url": .init(type: "string", description: "Use #1, #2, etc. for the latest search results, or an exact HTTPS URL supplied by the user. Never guess a URL. Search first if needed.")]
         case .world_clock: fields = ["zone": .init(type: "string", description: "IANA identifier, e.g. Asia/Kolkata")]
         case .calculator:
             fields = ["a": .init(type: "number", description: "Left operand"),
@@ -106,6 +110,7 @@ enum ChatTool: String, CaseIterable, Codable {
         var a: Double?, b: Double?, operation: String?
         var value: Double?, from: String?, to: String?
         var zone: String?, url: String?, query: String?
+        var result: Int?
     }
 
     func arguments(_ raw: String?) throws -> Arguments {
@@ -165,6 +170,7 @@ extension ChatTool.Arguments {
         }
         self.init(a: number(.a), b: number(.b), operation: text(.operation)?.lowercased(),
                   value: number(.value), from: text(.from), to: text(.to),
-                  zone: text(.zone), url: text(.url), query: text(.query))
+                  zone: text(.zone), url: text(.url), query: text(.query),
+                  result: number(.result).flatMap { Int(exactly: $0) })
     }
 }

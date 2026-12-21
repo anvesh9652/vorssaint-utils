@@ -181,6 +181,7 @@ enum ChatPolicy {
 
 struct ChatOutput: Equatable {
     var tools = [String]()
+    var searchLinks = [URL]()
     var answer = ""
     var reasoning = ""
     var tokens: Int?

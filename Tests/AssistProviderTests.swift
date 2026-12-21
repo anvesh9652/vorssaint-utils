@@ -33,6 +33,26 @@ enum AssistProviderTests {
                      "Parse native JSON and event-stream search responses")
         suite.expect(ChatSearch.sources(plain?.links ?? []).contains("[example.org](https://example.org/guide)"),
                      "Search results carry actual links")
+        if let plain {
+            let other = ChatSearch(excerpts: ["Second source"], links: [URL(string: "https://example.com/news")!])
+            let results = ChatSearch.combine([plain, plain, other])
+            suite.expect(results.links.count == 2 && results.text.contains("Result #2\nSecond source"),
+                         "Combine and number unique results in search order")
+            suite.expect(ChatSearch.sources(results.links).contains("#2 [example.com]"), "Visible result numbers match tool numbers")
+            let pick = try? ChatTool.read_link.arguments(#"{"result":2}"#)
+            suite.expect(pick.flatMap { ChatSearch.resolve($0, in: results.links) } == other.links.first,
+                         "Use a numbered result without constructing a URL")
+            suite.expect(ChatSearch.resolve(.init(url: "#1"), in: results.links) == plain.links.first,
+                         "Follow-ups can refer to a numbered source")
+            for n in [Int.min, 0, 3, Int.max] {
+                suite.expect(ChatSearch.resolve(.init(result: n), in: results.links) == nil, "Ignore invalid result numbers")
+            }
+            suite.expect(ChatSearch.resolve(.init(url: "https://example.com/invented"), in: results.links) == nil,
+                         "A guessed path on a known host is not a result")
+            suite.expect(ChatSearch.resolve(.init(result: 1), in: []) == nil, "A new chat has no previous results")
+            suite.expect(ChatTool.pickResult.function.parameters.required == ["result"],
+                         "After search the picker requests only an index")
+        }
         for body in [#"{"id":1,"result":{"content":[]}}"#, #"{"id":1,"error":{"message":"rate limit"}}"#, "invalid"] {
             suite.expect((try? ChatSearch.parse(Data(body.utf8))) == nil, "Never treat a failed search as evidence")
         }

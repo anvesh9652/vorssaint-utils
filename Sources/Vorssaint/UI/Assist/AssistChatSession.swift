@@ -224,7 +224,9 @@ final class AssistChat: ObservableObject {
                     pending?.presetText = resolved
                 }
                 let messages = completed.requestMessages(after: turns)
-                let result = try await library.chat(messages, using: ref, webQuery: search, stats: stats) { output in
+                let results = turns.last { !$0.output.searchLinks.isEmpty }?.output.searchLinks ?? []
+                let result = try await library.chat(messages, using: ref, webQuery: search, stats: stats,
+                                                    previousResults: results) { output in
                     guard !Task.isCancelled, self.pending?.id == exchange.id else { return }
                     self.pending?.output = output
                 }

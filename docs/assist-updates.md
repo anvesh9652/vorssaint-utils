@@ -83,8 +83,14 @@ supports function calling. With **Web Search** enabled, the model can
 compose public queries from conversation context. Leave it off in private
 chats and use one-time search to control the exact query.
 
-**Read Links** lets the model request a direct public HTTPS URL from
-your messages in the current chat, including previous turns. Assist fetches
+With **Web Search** and **Read Links** enabled, ask a question in ordinary
+language. The model can search by topic, then choose up to two numbered
+results for a closer read. You can also ask “What does result #2 say?”
+in the same chat. Numbers refer to the most recent search. Assist resolves
+them to addresses, so you don’t need to paste a URL.
+
+**Read Links** can also open a direct public HTTPS URL you shared earlier
+in the current chat. Assist fetches
 the page without browser cookies and shares up to 16,000 characters with
 the model. For redirects, copy the final URL from your browser. Pages that
 require sign-in or JavaScript may return little or no useful text.
