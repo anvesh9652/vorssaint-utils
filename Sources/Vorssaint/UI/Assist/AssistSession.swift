@@ -36,9 +36,9 @@ final class AssistSession: ObservableObject {
 
     private init() {
         key.onPress = { [weak self] in self?.invoke() }
-        accessObserver = Permissions.shared.$accessibility.dropFirst().removeDuplicates().sink { [weak self] granted in
+        accessObserver = Permissions.shared.$accessibilityScope.dropFirst().removeDuplicates().sink { [weak self] scope in
             guard let self else { return }
-            if !granted {
+            if !scope.isGranted {
                 AssistKeyboard.shared.cancel()
                 if self.busy || self.capture != nil { self.close() }
             }

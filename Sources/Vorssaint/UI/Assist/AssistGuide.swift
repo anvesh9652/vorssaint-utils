@@ -16,7 +16,10 @@ struct AssistSelectionSettings: View {
             HStack {
                 Label(l10n.s.permissionAccessibility, systemImage: "accessibility")
                 Spacer()
-                if permissions.accessibility {
+                if permissions.accessibilityIsPartial {
+                    Button("Selected apps only") { permissions.openAccessibilitySettings() }
+                        .help("Allow access to the browser or app you want to use with Assist.")
+                } else if permissions.accessibility {
                     Label(l10n.s.permissionGranted, systemImage: "checkmark.circle.fill")
                         .foregroundStyle(.green)
                 } else {
