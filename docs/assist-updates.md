@@ -20,18 +20,39 @@ backup, installation stops. If you use Homebrew to manage the original app,
 a cask upgrade or reinstall can replace your personal build. Use the fork
 commands below for updates. Quit any extra copy running from another folder.
 
-## Option 1 — Install from GitHub
+## Option 1 — Install or update from GitHub
 
-On the destination Mac, run this in Terminal. The
-[installer](../Tools/install-assist.command) clones the fork into
-`~/Developer/vorssaint-assist`, prepares local signing, runs focused tests,
-builds the optimized app and installs it. It prompts before replacing an
-existing app. The first compilation can take several minutes.
+Use the same command for the first installation and future updates.
+It downloads a fresh copy of the [installer](../Tools/install-assist.command)
+to Downloads each time. The first compilation can take several minutes.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/anvesh9652/vorssaint-utils/refs/heads/codex/assist/Tools/install-assist.command -o "$HOME/Downloads/install-assist.command" &&
   /bin/zsh "$HOME/Downloads/install-assist.command"
 ```
+
+### What happens when you run it again?
+
+- **First run** — Git clones the fork into `~/Developer/vorssaint-assist`.
+  The installer checks for `/Applications/Vorssaint.app` separately and asks
+  before replacing it, including when you have the original app.
+- **Update available** — The installer reuses that checkout, fetches
+  `origin/codex/assist` and asks before replacing an existing app. A fast-forward
+  brings in the new commits. The installer prepares local signing, runs focused
+  tests, builds the release, backs up the app and settings, and installs and
+  opens the verified build. Restarting clears the in-memory chat.
+- **Already current** — The installer skips the build and restart if the checkout
+  and GitHub revision match, the installed signature verifies and the executable
+  matches the last successful curl installation. The local record lives at
+  `~/Developer/vorssaint-assist/.git/assist-installed`. Older installations
+  have no record, so the first rerun may rebuild once.
+- **Missing or replaced app** — The existing checkout can reinstall the app.
+  If you removed the checkout, the next run clones it again. The installer does
+  not search other folders for manual clones.
+- **Local work or failed update** — A different repository, wrong branch,
+  uncommitted changes or divergent local commits stop the update. No reset or
+  forced checkout is performed. If a build fails after the checkout advances,
+  fix the reported issue and rerun the same command.
 
 ## Option 2 — Build from a clone
 
@@ -97,7 +118,8 @@ require sign-in or JavaScript may return little or no useful text.
 
 ## Get the latest Assist version on another Mac
 
-From the checkout created above, run
+If you used the curl installer, repeat the command in Option 1. For a manual
+clone, run these commands from the clean `codex/assist` checkout
 
 ```sh
 git pull --ff-only origin codex/assist
